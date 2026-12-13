@@ -14,14 +14,28 @@ from .review import (_ANGLES, _BeatClock, _audio_features, _distances, _geometry
 from ..types import GeneratedPackage
 
 VERSION = "experimental-v6.0"
-WEIGHTS = {"musicality": 0.25, "movement": 0.15, "pattern_development": 0.25,
-           "density_response": 0.15, "readability": 0.05, "presentation": 0.15}
+WEIGHTS = {"musicality": 0.20, "movement": 0.12, "pattern_development": 0.20,
+           "density_response": 0.10, "structural_understanding": 0.18,
+           "readability": 0.05, "presentation": 0.15}
 # Initial engineering hypotheses, deliberately frozen and disclosed, not fitted to model identity.
 PARAMETERS = {"fast_return_seconds": 0.6, "return_penalty": 1.8, "ambiguous_penalty": 0.35,
               "section_seconds": 4.0, "density_tolerance": 0.25,
               "density_null_shuffles": 64, "minimum_geometry_support": 0.80,
               "presentation_floor": 0.35}
 CODE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+# Presentation (lighting/design) is a separate experience axis: it stays benchmarked
+# but never distorts the gameplay aggregate.
+GAMEPLAY_AXES = ("musicality", "movement", "pattern_development", "density_response",
+                 "structural_understanding", "readability")
+CAP_MAX_FAST_RETURN = 0.39
+PERVASIVE_RETURN_RATIO = 0.5
+MAJOR_UNMAPPED_RATIO = 0.5
+
+
+def _renormalize(weights: dict) -> dict:
+    total = sum(weights[key] for key in weights)
+    return {key: weights[key] / total for key in weights}
 
 
 def _clip(value):
@@ -43,6 +57,39 @@ def geometric_score(axes: dict, weights: dict = WEIGHTS) -> float | None:
     if any(value <= 0 for value in values):
         return 0.0
     return float(math.exp(sum(weights[name] * math.log(axes[name]["score"] / 100) for name in weights)) * 100)
+
+
+def _assessment_caps(axes: dict, structure: dict) -> list[dict]:
+    """Non-compensating ceilings on provisional engineering grounds.
+
+    These cap the aggregate but never raise it; when the aggregate is already
+    unknown (null evidence), a recorded cap does not manufacture a score.
+    """
+    caps = []
+    movement = axes.get("movement") or {}
+    evidence = movement.get("evidence") or {}
+    assessed = evidence.get("assessed") or 0
+    returns = evidence.get("fast_return_candidates") or 0
+    if assessed >= 8 and returns / assessed >= PERVASIVE_RETURN_RATIO:
+        caps.append({"code": "pervasive_fast_return_candidates", "maximum": CAP_MAX_FAST_RETURN,
+                     "assessed": assessed, "fast_returns": returns,
+                     "reason": "most transitions require an uncomfortable fast same-hand return"})
+    audible = structure.get("audible_windows")
+    empty = structure.get("empty_audible_windows")
+    if audible and empty is not None and audible > 0 and empty / audible >= MAJOR_UNMAPPED_RATIO:
+        caps.append({"code": "major_unmapped_audible_sections", "maximum": None,
+                     "audible_windows": audible, "empty_audible_windows": empty,
+                     "reason": "most audible sections are left unmapped"})
+    return caps
+
+
+def _apply_caps(score: float | None, caps: list[dict]) -> float | None:
+    if score is None:
+        return None
+    maxima = [cap["maximum"] for cap in caps if cap.get("maximum") is not None]
+    if not maxima:
+        return score
+    return min(score, *maxima)
 
 
 def _groups(notes, clock):
@@ -255,6 +302,58 @@ def _density_response(notes, clock, features):
                   "No target-NPS reward; quiet musical passages are not assumed to be silence."])
 
 
+def _structure(notes, clock, features, diagnostic):
+    """Reward understanding of the macro structure: rest discipline, active response and
+    expansion/contraction. Deliberately punishes reflexive filling of quiet sections."""
+    section = PARAMETERS["section_seconds"]
+    duration = features["duration"]
+    windows = int(duration // section)
+    if windows < 4:
+        return _axis(None, {}, ["Not enough sections for macro-structure assessment."])
+    edges = features["edges"]
+    note_times = np.asarray([clock.seconds(n["b"]) for n in notes], dtype=float)
+    counts, _ = np.histogram(note_times[(note_times >= 0) & (note_times < duration)], edges)
+    counts = counts[:windows]
+    audible = features["audible"][:windows]
+    energy = features["levels"][:windows] - features["silence_threshold"]
+    n_aud = int(audible.sum())
+    n_quiet = int((~audible).sum())
+    total = int(counts.sum())
+
+    # 1) Rest discipline: notes must not blanket inaudible (quiet) sections.
+    if n_quiet and n_aud and total > 0:
+        quiet_fraction = float(counts[~audible].sum()) / total
+        overfill = min(1.0, quiet_fraction * 2.0)
+        rest_discipline = 1.0 - 0.7 * overfill
+    else:
+        rest_discipline = 0.5
+
+    # 2) Active response: audible sections themselves should be mapped at all.
+    active_response = float(np.mean(counts[audible] > 0)) if (n_aud and total > 0) else 0.0
+
+    # 3) Expansion/contraction: sign agreement of density change with audio-energy change
+    #    across audible section transitions (relative direction, not absolute magnitude).
+    transitions = np.where(audible[:-1] & audible[1:] & (np.abs(np.diff(energy)) > 1e-3))[0]
+    if len(transitions) >= 4 and float(np.std(counts)) > 0:
+        agree = float(np.mean(np.sign(np.diff(counts)[transitions]) == np.sign(np.diff(energy)[transitions])))
+        scaling = 0.5 + 0.5 * _clip((agree - 0.5) / 0.5)
+    else:
+        agree, scaling = None, 0.5
+
+    evidence = {"sections": windows, "section_seconds": section,
+                "audible_windows": n_aud, "inaudible_windows": n_quiet,
+                "quiet_note_fraction": float(counts[~audible].sum() / total) if total else None,
+                "rest_discipline": rest_discipline,
+                "audible_coverage_fraction": active_response,
+                "boundary_sign_agreement": agree, "scaling_component": scaling}
+    score = 0.35 * scaling + 0.40 * rest_discipline + 0.25 * active_response
+    return _axis(score, evidence,
+                 ["Four-second energy envelope is a coarse proxy for musical arrangement; "
+                  "semantic intent still needs listening.",
+                  "Deliberate sparse sections and quiet outros are rewarded; a uniform wall "
+                  "of notes that fills silence is penalized."])
+
+
 def _readability(notes, data, clock, profile, duration, trusted):
     njs = profile.get("_noteJumpMovementSpeed", profile.get("noteJumpMovementSpeed"))
     offset = profile.get("_noteJumpStartBeatOffset", profile.get("noteJumpStartBeatOffset", 0))
@@ -393,24 +492,33 @@ def assess_package(pkg: GeneratedPackage, diagnostics: dict, target_nps: float |
             axes.update({"musicality": _musicality(times, features, diagnostic),
                          "pattern_development": _patterns(hits, times, features, d),
                          "density_response": _density_response(hits, clock, features),
+                         "structural_understanding": _structure(hits, clock, features, diagnostic),
                          "readability": _readability(hits, data, clock, profile, features["full_duration"], trusted)})
             presentation = _presentation(data, clock, features, diagnostic)
         else:
             axes.update({k: _axis(None, {}, ["Audio/timebase/geometry unavailable; no weight renormalization."])
-                         for k in ("musicality", "pattern_development", "density_response", "readability")})
+                         for k in ("musicality", "pattern_development", "density_response",
+                                   "structural_understanding", "readability")})
             presentation = _axis(None, {}, ["Audio or supported geometry unavailable."])
         axes["presentation"] = presentation
         structure = diagnostic.get("structure", {})
-        score = geometric_score(axes)
-        experience = score
+        # Gameplay aggregate excludes presentation: lighting/design is benchmarked
+        # as its own experience axis and never distorts the gameplay score.
+        gameplay_weights = _renormalize({k: WEIGHTS[k] for k in GAMEPLAY_AXES})
+        score = geometric_score(axes, gameplay_weights)
+        caps = _assessment_caps(axes, structure)
+        capped = _apply_caps(score, caps)
+        experience = capped
         nps = structure.get("actual_nps")
         compliant = None if target_nps is None or nps is None else abs(nps - target_nps) <= target_nps * PARAMETERS["density_tolerance"]
         reviews[name] = {"axes": axes, "presentation": presentation,
-                         "base_geometric_score": round(score, 2) if score is not None else None,
-                         "experimental_score": round(score, 2) if score is not None else None,
-                         "experimental_score_100": round(score, 2) if score is not None else None,
+                         "presentation_axis": "separate_experience_axis_not_in_gameplay_aggregate",
+                         "base_geometric_score": round(capped, 2) if capped is not None else None,
+                         "experimental_score": round(capped, 2) if capped is not None else None,
+                         "experimental_score_100": round(capped, 2) if capped is not None else None,
                          "experience_proxy": round(experience, 2) if experience is not None else None,
-                         "caps": [], "requirements": {"target_nps": target_nps, "actual_nps": nps,
+                         "caps": caps,
+                         "requirements": {"target_nps": target_nps, "actual_nps": nps,
                              "within_density_tolerance": compliant},
                          "unrated_axes": [k for k, v in axes.items() if v["score"] is None]}
     values = [r.get("experimental_score_100") for r in reviews.values()]

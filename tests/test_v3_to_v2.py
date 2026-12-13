@@ -5,7 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from beatbench.export.v2 import convert_difficulty_v3_to_v2, convert_folder
+from beatbench.export.v2 import (
+    convert_difficulty_v3_to_v2,
+    convert_folder,
+    convert_info_v3_to_v2,
+)
 
 SABER_COLORS = {"left": [255, 80, 80], "right": [40, 120, 255]}
 
@@ -76,6 +80,24 @@ def test_invalid_sidecar_ignored(src_dir):
     convert_folder(src_dir, dst)
     info = json.loads((dst / "Info.dat").read_text(encoding="utf-8"))
     assert "_customData" not in info
+
+
+def test_environment_uses_model_choice():
+    out = convert_info_v3_to_v2({**V3_INFO, "environmentName": "BigMirrorEnvironment"})
+    assert out["_environmentName"] == "BigMirrorEnvironment"
+
+
+def test_environment_placeholder_falls_back():
+    out = convert_info_v3_to_v2({
+        **V3_INFO,
+        "environmentName": "<base-game environment chosen for this track>",
+    })
+    assert out["_environmentName"] == "DefaultEnvironment"
+
+
+def test_environment_unknown_name_falls_back():
+    out = convert_info_v3_to_v2({**V3_INFO, "environmentName": "NotAnEnvironment"})
+    assert out["_environmentName"] == "DefaultEnvironment"
 
 
 def test_v2_conversion_refuses_to_drop_arcs_or_chains():

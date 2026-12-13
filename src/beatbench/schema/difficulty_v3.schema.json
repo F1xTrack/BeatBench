@@ -63,8 +63,8 @@
         "x": {"$ref": "#/definitions/gridX"}, "y": {"$ref": "#/definitions/gridY"},
         "d": {"$ref": "#/definitions/direction"},
         "tb": {"type": "number"}, "tx": {"$ref": "#/definitions/gridX"},
-        "ty": {"$ref": "#/definitions/gridY"}, "tc": {"$ref": "#/definitions/color"},
-        "m": {"type": "integer", "minimum": 0, "maximum": 1},
+        "ty": {"$ref": "#/definitions/gridY"}, "tc": {"$ref": "#/definitions/direction"},
+        "m": {"type": "integer", "minimum": 0, "maximum": 2},
         "customData": {"type": "object"}
       }
     },

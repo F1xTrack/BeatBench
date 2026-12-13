@@ -1,46 +1,76 @@
-# Shared mapping prompt
+# Shared mapping prompt: mapping-basics-v3-colors
 
-The mapping prompt is shared by the `Info.dat`, difficulty and continuation
-requests. Keeping one versioned prompt prevents a model from receiving
-different mapping rules at different stages of the same run.
+The previous system prompt mostly described JSON, collisions and mod syntax.
+It did not define cut directions or independent hand flow, did not require a
+musical lighting track, and did not explain section-dependent rhythms. Its NJS
+instruction (11–16) contradicted the example (18). The Info example also placed
+saberColors inside info despite requiring it at the top level.
 
-## Requirements covered by the prompt
+The revised prompt adds a compact common mapping specification:
 
-- Beats versus seconds, grid coordinates, hand colors and cut directions;
-- an audible musical layer, first-beat alignment, rhythm and phrase changes;
-- forehand/backhand flow, recovery, readability and comfortable movement;
-- ordinary musical lighting, event semantics and environment compatibility;
-- whole-track NPS counting both hands, local variation and intentional pauses;
-- complete output for the requested difficulty;
-- optional V3 arcs (`sliders`), burst sliders (`burstSliders`), Chroma and
-  Noodle Extensions without treating their presence as a quality bonus;
-- model-selected saber and scene colors exported through native V3 fields.
+- Beats versus seconds, grid coordinates, hand colors and cut directions.
+- An audible musical layer, first-beat alignment, rhythm/phrase changes and
+  appropriate repetition. No reference-map times or precomputed onsets.
+- Forehand/backhand flow for each hand, recovery and readability.
+- Ordinary musical lighting, basic event semantics and environment compatibility;
+  Chroma and Noodle remain optional.
+- Whole-track NPS counting both hands, with local changes and intentional pauses.
+- Full-map output; the small JSON examples demonstrate syntax, not content scope.
+- Separate model-selected saber and scene RGB pairs, exported into native color
+  schemes and per-difficulty SongCore color objects.
 
-The prompt does not provide a reference map, precomputed note times, a hidden
-track identity or a track-specific color answer. A model must infer musical
-structure from the supplied input representation. JSON snippets in the prompt
-demonstrate syntax only and never define the scope of the output.
+Info/difficulty/continuation all use the same shared system prompt, with no
+model-specific help. Continuations explicitly maintain hand flow and lighting.
+The NJS contradiction and saberColors example are corrected.
 
-## Versioning and comparison
+The event/cut-direction definitions were checked against BSMG's primary
+[beatmap format](https://bsmg.wiki/mapping/map-format/beatmap.html) and
+[lightshow format](https://bsmg.wiki/mapping/map-format/lightshow.html). General
+flow and lighting advice follows its
+[mapping](https://bsmg.wiki/mapping/basic-mapping.html) and
+[lighting](https://bsmg.wiki/mapping/basic-lighting.html) guidance.
 
-Each manifest records the prompt version and SHA-256 values for the system and
-template text. Compare participants only within the same prompt version and
-input condition. A prompt change, input fix, transport change or model setting
-change starts a new experiment.
+New common-mode manifests and generation results record `generation_prompt`
+with version, system SHA-256 and full-template-file SHA-256. Raw calls retain the
+actual conversation. Compare models within one prompt version; compare versions
+as a separate experiment. Previous pilots remain evidence of the previous prompt.
 
-Continuation calls must preserve the existing hand flow, musical sections,
-lighting intent and map format. They are repairs or extensions of one map, not
-permission to replace its pattern with a new unrelated style.
+## Recorded Luna comparison
 
-## Interpreting prompt experiments
+Four `mapping-basics-v2` maps were generated with the same metadata, image
+payloads and recorded limits as the four original pilots. These form the
+prompt-only comparison. Four final `mapping-basics-v3-colors` maps also exercise
+the scene palette export and cover discovery fixes. YPM's existing cover had
+previously been omitted because its filename did not match the discovery rule;
+final YPM receives that image. The final comparison therefore includes an input
+fix and is not a pure measurement of prompt effect.
 
-Prompt-only comparisons require identical audio, cover, metadata, requested
-density, difficulty, timeouts and output constraints. Store raw provider calls
-and private evidence outside the public repository; publish only sanitized
-summaries and reproducible configuration. A higher automated proxy does not
-prove a better map, and a successful schema gate does not prove that the map is
-playable or visually effective.
+The user's correction removes the explicit Portal 2 / orange-blue metadata hint.
+The final four initial requests were checked for that textual hint, empty
+metadata notes and the common system hash. The prompt is generic; neither the
+generation pipeline nor exporter supplies a track-specific color pair. Both
+final YPM maps choose orange and blue from their inputs. This does not establish
+recognition of the franchise, nor does declaring a palette prove its use:
+YPM SG uses only primary-color light events, while YPM Python uses both colors.
 
-The event and cut-direction terminology follows the public
-[Beat Saber map format](https://bsmg.wiki/mapping/map-format/beatmap.html) and
-[lightshow format](https://bsmg.wiki/mapping/map-format/lightshow.html).
+One earlier hint-bearing YPM run is retained but excluded. One no-hint Python
+YPM attempt failed with malformed JSON before a map existed, and the retry is
+recorded separately. No map was selected by its diagnostic score.
+
+JSON-only comparisons and immutable evidence are at
+`.docs/evidence/prompt-comparison/20261008T201031.546578Z/`:
+`comparison.json`, `comparison.md`, `final-audit.json`, `system-final.txt`.
+The system SHA-256 is
+`1172c95634953778b5e7ad7dd334d7bd93bec31f0f6512796b7ad58187ce0cf2`.
+
+Four P3 maps were uploaded to Quest 3S with native V3 difficulty bytes intact;
+only upload-copy Info metadata was adapted. Device file hashes and preservation
+of the old maps/archives were checked. Transfer evidence is
+`.docs/evidence/headset-luna-new/20261008T201045.824228Z/transfer.json`.
+No game refresh, visible-light check or new headset playtest was performed.
+
+Missing instructions remain a plausible contributor, not a proven explanation.
+Final same-hand rapid return candidates decrease, but periodic patterns remain
+at 93–100% and BB SG still has no authored lighting. Blind playtests and matched
+repetitions are needed before claiming overall improvement, using the revised
+diagnostic contract rather than the legacy proxy as the success criterion.

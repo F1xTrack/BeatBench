@@ -9,7 +9,6 @@ from pathlib import Path
 import uuid
 from subprocess import TimeoutExpired
 
-import librosa
 from openai import APITimeoutError
 
 from ..config import MAX_AUDIO_SECONDS
@@ -18,21 +17,17 @@ from ..export.colors import apply_palette
 from ..export.packager import sanitize_folder
 from ..export.v2 import build_v2_zip
 from ..scoring.aggregate import run_scoring
-from ..scoring.elements import map_end_beat
 from ..scoring.schema_check import DIFF_SCHEMA, INFO_SCHEMA, check_schema
 from ..types import GeneratedPackage, TrackMeta
 from .client import ModelClient, extract_json
 from .prompts import (
-    build_continuation_messages,
     build_difficulty_messages,
+    build_extend_messages,
     build_info_messages,
+    difficulty_rank,
     prompt_manifest,
 )
 
-CONTINUATION_COVERAGE_TARGET = 0.92
-MAX_CONTINUATION_ATTEMPTS = 4
-_MERGE_ARRAY_KEYS = ("colorNotes", "bombNotes", "obstacles", "sliders",
-                     "burstSliders", "basicBeatmapEvents")
 logger = logging.getLogger(__name__)
 
 
@@ -126,92 +121,6 @@ def _response_formats(constrained: bool) -> tuple[dict, dict]:
     return info_fmt, diff_fmt
 
 
-def _effective_bpm(info: dict, meta: TrackMeta) -> float:
-    bpm = float(info.get("beatsPerMinute", 0) or 0)
-    if bpm <= 0 and meta.bpm:
-        bpm = float(meta.bpm)
-    return bpm
-
-
-def _audio_duration(audio_path: Path) -> float | None:
-    try:
-        return float(librosa.get_duration(path=str(audio_path)))
-    except Exception:
-        return None
-
-
-def _coverage_fraction(dat: dict, bpm: float,
-                       effective_duration: float) -> float:
-    sec_per_beat = 60.0 / bpm
-    last_beat = map_end_beat(dat)
-    return min(last_beat * sec_per_beat / effective_duration, 1.0)
-
-
-def _item_key(array_key: str, item: dict):
-    if array_key == "colorNotes":
-        return tuple(item.get(k) for k in ("b", "x", "y", "c"))
-    return json.dumps(item, sort_keys=True)
-
-
-def _merge_fragment(base: dict, fragment: dict) -> dict:
-    merged = {k: v for k, v in base.items() if k not in _MERGE_ARRAY_KEYS}
-    for key in _MERGE_ARRAY_KEYS:
-        items = list(base.get(key) or [])
-        seen = {_item_key(key, item) for item in items}
-        for item in (fragment.get(key) or []):
-            item_key = _item_key(key, item)
-            if item_key not in seen:
-                seen.add(item_key)
-                items.append(item)
-        if key in ("colorNotes", "sliders", "burstSliders", "basicBeatmapEvents"):
-            items.sort(key=lambda n: (float(n.get("b", 0)),
-                                      float(n.get("tb", n.get("b", 0)))))
-        merged[key] = items
-    return merged
-
-
-def _continue_map(client: ModelClient, log: RawLog, meta: TrackMeta,
-                  info: dict, difficulty: str, dat: dict,
-                  cover_path: Path | None, audio_path: Path,
-                  response_format: dict | None,
-                  errors: list[str],
-                  reasoning_effort: str | None = None,
-                  signal_parts: list[dict] | None = None,
-                  audio_fullrate: bool = False) -> dict:
-    bpm = _effective_bpm(info, meta)
-    duration = _audio_duration(audio_path)
-    if bpm <= 0 or not duration or duration <= 0:
-        return dat
-    effective = min(duration, MAX_AUDIO_SECONDS)
-    coverage = _coverage_fraction(dat, bpm, effective)
-    attempts = 0
-    while (coverage < CONTINUATION_COVERAGE_TARGET
-           and attempts < MAX_CONTINUATION_ATTEMPTS):
-        context = {"signal_parts": signal_parts} if signal_parts is not None else {}
-        if audio_fullrate:
-            context["audio_fullrate"] = True
-        messages = build_continuation_messages(
-            meta, info, difficulty, dat, cover_path, audio_path, **context)
-        try:
-            fragment = _call_with_retry(
-                client, log, "difficulty_continue", messages,
-                response_format=response_format,
-                reasoning_effort=reasoning_effort)
-        except ValueError:
-            break
-        except Exception as exc:
-            _log_api_failure(log, "difficulty_continue", messages, exc)
-            break
-        dat = _merge_fragment(dat, fragment)
-        coverage = _coverage_fraction(dat, bpm, effective)
-        attempts += 1
-    if coverage < CONTINUATION_COVERAGE_TARGET:
-        last_beat = map_end_beat(dat)
-        errors.append(
-            f"map ends at {last_beat * 60 / bpm:.0f}s of {effective:.0f}s")
-    return dat
-
-
 def _evaluate_track(audio: Path, endpoint: str, key: str, model: str,
                    meta: TrackMeta, cfg: dict,
                    constrained: bool = False, v2: bool = False,
@@ -219,7 +128,10 @@ def _evaluate_track(audio: Path, endpoint: str, key: str, model: str,
                    audio_fullrate: bool = False,
                    signal_parts: list[dict] | None = None,
                     client=None, output_dir: Path | None = None,
-                    model_call_timeout: float = 300) -> Path:
+                    model_call_timeout: float = 300,
+                    hybrid_audio: bool = False,
+                    album=None,
+                    album_reflect: bool = False) -> Path:
     results_dir = output_dir or Path("results") / model / audio.stem
     raw_dir = results_dir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -233,9 +145,11 @@ def _evaluate_track(audio: Path, endpoint: str, key: str, model: str,
     cover_path = find_cover(audio)
     info_fmt, diff_fmt = _response_formats(constrained)
 
-    context = {"signal_parts": signal_parts} if signal_parts is not None else {}
+    context = {"signal_parts": signal_parts, "hybrid_audio": hybrid_audio} if signal_parts is not None else {}
+    if hybrid_audio and signal_parts is None:
+        context = {"hybrid_audio": True}
     info_messages = build_info_messages(meta, cover_path, audio,
-                                        audio_fullrate=audio_fullrate, **context)
+                                        audio_fullrate=audio_fullrate, album=album, **context)
     try:
         parsed = _call_with_retry(
             client, log, "info", info_messages,
@@ -268,7 +182,7 @@ def _evaluate_track(audio: Path, endpoint: str, key: str, model: str,
     for difficulty in meta.difficulties:
         diff_messages = build_difficulty_messages(
             meta, pkg.info, difficulty, cover_path, audio,
-            audio_fullrate=audio_fullrate, **context)
+            audio_fullrate=audio_fullrate, album=album, **context)
         try:
             dat = _call_with_retry(
                 client, log, "difficulty", diff_messages,
@@ -280,11 +194,6 @@ def _evaluate_track(audio: Path, endpoint: str, key: str, model: str,
         except Exception as exc:
             _log_api_failure(log, "difficulty", diff_messages, exc)
             return _write_api_failure(results_dir, exc)
-        dat = _continue_map(
-            client, log, meta, pkg.info, difficulty, dat,
-            cover_path, audio, diff_fmt, warnings,
-            reasoning_effort=reasoning_effort,
-            signal_parts=signal_parts, audio_fullrate=audio_fullrate)
         pkg.difficulties[f"{difficulty}.dat"] = dat
 
     status = "partial" if gen_errors else "ok"
@@ -313,6 +222,19 @@ def _evaluate_track(audio: Path, endpoint: str, key: str, model: str,
                 build_v2_zip(pkg, results_dir, audio.stem)
             except Exception as exc:
                 logger.warning("v2 export failed: %s", exc)
+        if album is not None and album_reflect:
+            from ..album import generate_fingerprint, maybe_digest, save as save_album
+            try:
+                generate_fingerprint(album, meta, pkg.info, pkg.difficulties, cover_path, audio,
+                                     endpoint, key, model,
+                                     reasoning_effort=reasoning_effort,
+                                     timeout=model_call_timeout)
+                maybe_digest(album, endpoint, key, model,
+                             reasoning_effort=reasoning_effort,
+                             timeout=model_call_timeout)
+                save_album(album)
+            except Exception as exc:
+                logger.warning("album reflect failed: %s", exc)
 
     return results_dir
 
@@ -328,11 +250,13 @@ def evaluate_track(audio: Path, endpoint: str, key: str, model: str,
                    model_call_timeout: float = 300,
                    reasoning_summary: str = "detailed",
                    codex_working_dir: Path | None = None,
-                   codex_cache_prefix: bool = False) -> Path:
+                   codex_cache_prefix: bool = False,
+                   album=None,
+                   album_reflect: bool = False) -> Path:
     if not math.isfinite(model_call_timeout) or model_call_timeout <= 0:
         raise ValueError("model_call_timeout must be finite and positive")
-    if input_mode not in ("audio", "spectrogram", "python"):
-        raise ValueError("input_mode must be audio, spectrogram, or python")
+    if input_mode not in ("audio", "spectrogram", "hybrid", "python"):
+        raise ValueError("input_mode must be audio, spectrogram, hybrid, or python")
     if backend not in ("api", "codex", "local"):
         raise ValueError("backend must be api, codex, or local")
     if backend == "local":
@@ -340,7 +264,7 @@ def evaluate_track(audio: Path, endpoint: str, key: str, model: str,
         if urlsplit(endpoint).hostname not in ("localhost", "127.0.0.1", "::1"):
             raise ValueError("local backend must use a loopback endpoint")
         key = "local"
-    if input_mode == "audio":
+    if input_mode in ("audio", "hybrid"):
         if backend != "api":
             raise ValueError("Codex/local backends require spectrogram or python input mode")
         run_id = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%S.%fZ") + "-" + uuid.uuid4().hex[:8]
@@ -364,7 +288,8 @@ def evaluate_track(audio: Path, endpoint: str, key: str, model: str,
             manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
             out = _evaluate_track(audio, endpoint, key, model, meta, cfg,
                                   constrained, v2, reasoning_effort, audio_fullrate,
-                                  output_dir=results_dir, model_call_timeout=model_call_timeout)
+                                  output_dir=results_dir, model_call_timeout=model_call_timeout,
+                                  album=album, album_reflect=album_reflect)
             status_path = out / "status.json"
             result_path = status_path if status_path.exists() else out / "results.json"
             manifest["status"] = json.loads(result_path.read_text(encoding="utf-8")).get("status")
@@ -418,8 +343,6 @@ def evaluate_track(audio: Path, endpoint: str, key: str, model: str,
                                                 "openrouter_provider_reasoning" if backend == "api" else None),
                                        "reasoning_effort": reasoning_effort,
                                        "raw_internal_cot_available": False},
-                "continuation_target": CONTINUATION_COVERAGE_TARGET,
-                "max_continuations_per_difficulty": MAX_CONTINUATION_ATTEMPTS,
                 "model_call_timeout_seconds": model_call_timeout,
                 "codex_transport": {"version": "codex-prefix-v2" if codex_cache_prefix else "codex-transcript-v1",
                                     "shared_working_directory": str(codex_working_dir) if codex_working_dir else None,
@@ -438,7 +361,7 @@ def evaluate_track(audio: Path, endpoint: str, key: str, model: str,
         else:
             client = ModelClient(endpoint, key, model, timeout=model_call_timeout,
                                  live_dir=raw_dir if backend == "api" else None)
-        if input_mode == "spectrogram":
+        if input_mode in ("spectrogram", "hybrid"):
             parts, representation = build_spectrograms(signal, results_dir / "spectrograms")
             manifest["representation"] = representation
         else:
@@ -460,7 +383,9 @@ def evaluate_track(audio: Path, endpoint: str, key: str, model: str,
         manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         out = _evaluate_track(audio, endpoint, key, model, meta, cfg,
                               constrained, v2, reasoning_effort, False,
-                              signal_parts=parts, client=client, output_dir=results_dir)
+                              signal_parts=parts, client=client, output_dir=results_dir,
+                              hybrid_audio=(input_mode == "hybrid"),
+                              album=album, album_reflect=album_reflect)
         status_path = out / "status.json"
         result_path = status_path if status_path.exists() else out / "results.json"
         manifest["status"] = json.loads(result_path.read_text(encoding="utf-8")).get("status")
@@ -520,3 +445,167 @@ def _patch_results_status(results_dir: Path, status: str,
     data["status"] = status
     data["errors"] = list(data.get("errors", [])) + list(errors)
     path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+def evaluate_extend(
+    map_dir: Path,
+    source_difficulty: str,
+    target_difficulty: str,
+    endpoint: str,
+    key: str,
+    model: str,
+    meta: TrackMeta,
+    cfg: dict,
+    v2: bool = False,
+    constrained: bool = False,
+    reasoning_effort: str | None = None,
+    input_mode: str = "spectrogram",
+    hybrid_audio: bool = False,
+    model_call_timeout: float = 300,
+    output_dir: Path | None = None,
+) -> Path:
+    """Extend an existing map by adding ONE new difficulty while keeping the
+    originals untouched. Reads Info.dat + source difficulty (e.g. the hardest one)
+    from ``map_dir``, asks the model for the new difficulty's V3 file, and packages
+    the result with BOTH difficulties. Returns the results directory."""
+    if not map_dir.is_dir():
+        raise ValueError(f"map_dir must be an existing directory: {map_dir}")
+    info_path = map_dir / "Info.dat"
+    if not info_path.exists():
+        raise ValueError(f"No Info.dat in {map_dir}")
+    info = json.loads(info_path.read_text(encoding="utf-8"))
+
+    source_file = f"{source_difficulty}.dat"
+    if not (map_dir / source_file).exists():
+        raise ValueError(f"source difficulty {source_file!r} not found in {map_dir}")
+    source_dat = json.loads((map_dir / source_file).read_text(encoding="utf-8"))
+
+    song_file = info.get("songFilename") or "song.ogg"
+    audio = map_dir / song_file
+    if not audio.exists():
+        raise ValueError(f"audio not found: {audio}")
+    cover_path = find_cover(audio)
+
+    run_id = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%S.%fZ") + "-" + uuid.uuid4().hex[:8]
+    results_dir = output_dir or (Path("results/extend") / sanitize_folder(model)
+                                 / f"{audio.stem}+{target_difficulty}" / run_id)
+    results_dir.mkdir(parents=True, exist_ok=False)
+    raw_dir = results_dir / "raw"
+    raw_dir.mkdir()
+    manifest = {
+        "run_id": run_id, "input_mode": input_mode, "backend": "api",
+        "model": model, "target_difficulty": target_difficulty,
+        "source_difficulty": source_difficulty, "source_map": str(map_dir),
+        "started_at": datetime.now(timezone.utc).isoformat(), "status": "running",
+        "track_meta": vars(meta), "weights": cfg.get("weights", {}),
+        "constrained": constrained, "reasoning_effort": reasoning_effort,
+        "model_call_timeout_seconds": model_call_timeout,
+        "generation_prompt": prompt_manifest(),
+    }
+    manifest_path = results_dir / "experiment.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+    # Reject adding a difficulty the map already declares.
+    sets0 = info.get("difficultyBeatmapSets", [])
+    known = {b.get("_difficulty") for g in sets0 for b in
+             g.get("_difficultyBeatmaps", g.get("difficultyBeatmaps", []))}
+    if target_difficulty in known:
+        raise ValueError(f"map already contains {target_difficulty} in Info.dat")
+
+
+    log = RawLog(raw_dir)
+    client = ModelClient(endpoint, key, model, timeout=model_call_timeout,
+                         live_dir=raw_dir)
+
+    # Build representation parts for the model call(s).
+    if input_mode in ("spectrogram", "hybrid"):
+        from .representations import build_spectrograms, stage_signal
+        signal, signal_manifest = stage_signal(audio, results_dir / "signal")
+        manifest["signal"] = signal_manifest
+        parts, representation = build_spectrograms(signal, results_dir / "spectrograms")
+        manifest["representation"] = representation
+    elif input_mode == "python":
+        raise ValueError("extend does not support python input mode for source-preservation")
+    else:
+        parts = None
+
+    target_file = f"{target_difficulty}.dat"
+    messages = build_extend_messages(
+        meta, info, source_difficulty, source_dat, target_difficulty,
+        cover_path, audio, signal_parts=parts, hybrid_audio=hybrid_audio)
+
+    try:
+        dat = _call_with_retry(client, log, "difficulty", messages,
+                               response_format=DIFF_SCHEMA if constrained else None,
+                               reasoning_effort=reasoning_effort)
+    except Exception as exc:
+        manifest["status"] = "failed_api"
+        _log_api_failure(log, "difficulty", messages, exc)
+        return _write_api_failure(results_dir, exc)
+
+    # Preserve the original info + difficulties, add the new difficulty.
+    # Append the new difficulty to the Standard difficultyBeatmapSets.
+    info = json.loads(info_path.read_text(encoding="utf-8"))  # re-read pristine
+    sets = info.get("difficultyBeatmapSets", [])
+    for group in sets:
+        group.setdefault("_difficultyBeatmaps", group.get("difficultyBeatmaps", []))
+    if not sets:
+        sets = [{"_beatmapCharacteristicName": "Standard", "_difficultyBeatmaps": []}]
+        info["difficultyBeatmapSets"] = sets
+    std = next((g for g in sets if g.get("_beatmapCharacteristicName", "Standard") == "Standard"), sets[0])
+    existing_names = {b.get("_difficulty") for b in std["_difficultyBeatmaps"]}
+    if target_difficulty in existing_names:
+        raise ValueError(f"map already contains {target_difficulty} in Info.dat")
+    speed = next((b.get("_noteJumpMovementSpeed") for b in std["_difficultyBeatmaps"]
+                  if b.get("_difficulty") == source_difficulty), 14)
+    offset = next((b.get("_noteJumpStartBeatOffset") for b in std["_difficultyBeatmaps"]
+                   if b.get("_difficulty") == source_difficulty), 0)
+    std["_difficultyBeatmaps"].append({
+        "_difficulty": target_difficulty,
+        "_difficultyRank": difficulty_rank(target_difficulty),
+        "_beatmapFilename": target_file,
+        "_noteJumpMovementSpeed": speed,
+        "_noteJumpStartBeatOffset": offset,
+    })
+    info["levelAuthorName"] = model
+
+    pkg = GeneratedPackage(info=info, difficulties={
+        source_file: source_dat,
+        target_file: dat,
+    }, audio_path=audio, cover_path=cover_path)
+
+    gate_passed, gate_errors = check_schema(pkg)
+    status = "ok" if gate_passed else "invalid"
+    try:
+        run_scoring(pkg, meta, model, results_dir, cfg,
+                    song_stem=audio.stem,
+                    gate_errors=[] if gate_passed else gate_errors,
+                    generation_prompt=prompt_manifest())
+    except Exception as exc:
+        (results_dir / "status.json").write_text(json.dumps({
+            "status": "scoring_failed", "errors": [f"scoring failed: {exc}"],
+        }), encoding="utf-8")
+        status = "scoring_failed"
+    if status != "ok":
+        _patch_results_status(results_dir, status, gate_errors)
+    if gate_passed:
+        build_zip(pkg, results_dir, audio.stem)
+        if v2:
+            try:
+                build_v2_zip(pkg, results_dir, audio.stem)
+            except Exception as exc:
+                logger.warning("v2 export failed: %s", exc)
+    manifest["status"] = _load_status_from(results_dir)
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return results_dir
+
+
+def _load_status_from(results_dir: Path) -> str:
+    path = results_dir / "status.json"
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8")).get("status", "unknown")
+    rj = results_dir / "results.json"
+    if rj.exists():
+        return json.loads(rj.read_text(encoding="utf-8")).get("status", "unknown")
+    return "unknown"
+

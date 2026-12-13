@@ -1,57 +1,171 @@
-# Input modes
+# Общие условия входа и Codex CLI
 
-BeatBench supports three model-context modes. They are evaluated separately;
-keep the track, metadata, requested density, difficulty, timeout and scoring
-configuration fixed when comparing models.
+## Два отдельных режима
 
-## Audio
+`--input-mode spectrogram`: всем участникам отправляются одни и те же PNG,
+включая обзор и последовательные панели по 4 секунды. Параметры STFT, размеры,
+шкала и SHA-256 записываются в `experiment.json`. Готовых BPM, онсетов,
+описаний секций и подсказок карты нет. Исходное аудио моделям не отправляется.
 
-The model receives the audio representation supported by the selected API
-client. Audio longer than 240 seconds is truncated for the model context. This
-is the simplest mode, but providers can apply different audio preprocessing.
+`--input-mode python`: модель сама пишет анализ сигнала через инструмент
+`python(code)`. Всем участникам доступен одинаковый PCM16 WAV 44.1 kHz
+с исходными каналами, максимум 240 секунд. Организатор не вычисляет для модели
+ритм. Анализ каждой команды выполняется в новом Linux namespace через
+bubblewrap; переменные и файлы между вызовами не сохраняются.
 
-## Spectrogram
+Эти условия сравниваются отдельно друг от друга и от прежнего `audio`.
+Для сравнения нужны одинаковые треки, metadata, плотность, сложности,
+лимиты, параметры представления и scoring config. BPM в metadata будет
+подсказкой для всех: для проверки самостоятельного определения ритма
+оставляйте его незаданным. Не меняйте веса по результатам одного пилота.
 
-The harness sends one overview image and sequential four-second panels. The
-STFT settings, image dimensions and SHA-256 values are recorded in the run
-manifest. No onset list, section labels or reference-map note times are sent.
+## Запуск через подписку Codex
 
-```powershell
-uv run beatbench evaluate path\to\track.ogg `
-  --backend api --endpoint https://api.example.com/v1 `
-  --key "$env:BEATBENCH_KEY" --model MODEL_NAME `
-  --input-mode spectrogram --nps 2.5 --difficulty ExpertPlus
-```
-
-## Python analysis
-
-The model can request signal analysis through the sandboxed `python(code)`
-tool. The sandbox receives a read-only PCM WAV and cover image, with bounded
-CPU, wall time, memory, output and request counts. It cannot access the host
-repository, API keys, previous runs or the network.
+Требуется установленный и авторизованный Codex CLI. API ключ не нужен.
+При необходимости задайте путь `BEATBENCH_CODEX_EXE`.
 
 ```powershell
-uv run beatbench evaluate path\to\track.ogg `
-  --backend local --endpoint http://127.0.0.1:8097/v1 `
-  --model MODEL_NAME --input-mode python --nps 2.5 `
-  --difficulty ExpertPlus
+uv run beatbench evaluate datasets/baseline-business/song.ogg --backend codex --model gpt-5.6-luna --input-mode spectrogram --nps 2.5 --v2
+uv run beatbench evaluate datasets/baseline-business/song.ogg --backend codex --model gpt-5.6-luna --input-mode python --nps 2.5 --v2
 ```
 
-The local backend is optional and is intended for an OpenAI-compatible loopback
-server. The public repository does not include model weights or a server.
+Для следующей GPT меняется только `--model`. Это использует доступ и лимиты
+вашей подписки Codex. Встроенные shell, поиск, браузер, плагины, память и
+другие инструменты отключены; обнаруженный встроенный вызов отклоняется.
+Python выполняет общий инструмент BeatBench, а не shell Codex.
 
-## Backend and evidence
+Для явно выбранного reasoning в пилотной серии:
 
-`api` uses an OpenAI-compatible HTTP endpoint, `codex` uses an authenticated
-Codex CLI, and `local` uses a loopback endpoint. API keys are read from a
-command argument or environment variable and are never written to manifests.
+```powershell
+uv run python tools/run_input_pilots.py --backend codex --codex-model gpt-6-astra --reasoning-effort high --model-timeout 3600
+```
 
-Each run is written under `results/experiments/<mode>/<model>/<track>/<id>/`.
-It may contain the manifest, generated map, diagnostic result, raw provider
-responses and reasoning summaries. Treat that directory as private evidence:
-do not commit it, and redact credentials before sharing an excerpt.
+Это четыре условия BB/YPM × SG/Python по одному разу. `--reasoning-effort`
+передаётся во все стадии, повторы JSON и продолжения и записывается в manifest.
+Больший таймаут не увеличивает лимиты Python. При сравнении с Luna отдельно
+учитывайте изменённые модель, reasoning и таймаут; исходный общий промпт и сигнал
+сохраняются. `tools/compare_model_maps.py <series-directory>` создаёт новый
+JSON-only аудит и считает usage по сохранённым событиям Codex CLI.
 
-The backend, model identifier, prompt version, representation settings,
-source hashes and timeout are recorded so that later comparisons can reject
-accidental condition changes. A successful `ok` status means the format and
-pipeline gates passed; it is not a gameplay-quality verdict.
+Codex CLI добавляет собственные системные инструкции и оболочку диалога.
+Одинаковый сигнал и лимиты не устраняют эту разницу транспорта: поле
+`backend` сохраняется, сравнение не является чистой оценкой базовых моделей.
+
+## Python окружение
+
+Windows: нужны WSL и Ubuntu-24.04. Однократная установка:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/setup_python_sandbox.ps1
+```
+
+Можно выбрать дистрибутив через `--sandbox-distro`. Если изоляция недоступна,
+прогон завершается ошибкой; код модели на Windows не выполняется.
+
+Одинаковые ограничения на весь прогон, включая повторы и продолжения:
+
+| Ограничение | Значение |
+|---|---:|
+| Python вызовы | 12 |
+| Суммарное время Python | 180 секунд wall time |
+| Один вызов | 30 секунд wall / 20 секунд CPU |
+| Адресное пространство | 2 GiB на процесс |
+| Процессы | RLIMIT_NPROC 32 |
+| `/work` и `/tmp` | по 64 MiB tmpfs |
+| Один файл | 8 MiB |
+| Вывод Python | 24 000 символов stdout, 4 000 stderr |
+| Графики | до двух PNG, до 1400 × 800 |
+| Протокол | до 2 MiB на поток вывода |
+| Запросы к модели в Python режиме | 36 |
+
+Сеть изолирована. В `/input` только WAV и обложка; они доступны только для
+чтения. Ключи, репозиторий, reference maps и прежние результаты не монтируются.
+2 GiB — лимит одного процесса, не общий cgroup лимит памяти всех процессов.
+
+## Локальная Gemma и пилоты
+
+По умолчанию пилотный `all` запускает Codex и локальный llama.cpp.
+OpenRouter запускается отдельно через `--backend api`: по умолчанию разрешены
+только бесплатные модели с нулевым тарифом. Платная модель требует явного
+`--openrouter-model` и `--allow-paid-openrouter`. Ключ читается из окружения
+`OPENROUTER_API_KEY` или `BEATBENCH_KEY` и не записывается в manifest.
+
+Полная серия с платной reasoning-моделью, строго по одному условию за раз:
+
+```powershell
+uv run python tools/run_input_pilots.py --backend api --openrouter-model google/gemini-4-argon --allow-paid-openrouter --reasoning-effort max --input-mode audio --input-mode spectrogram --input-mode python --repeats 1 --model-timeout 900
+```
+
+Для всех трёх режимов `audio`, `spectrogram` и `python` это создаёт шесть
+условий: BB/YPM × 3 режима. Доступные reasoning-поля и usage сохраняются по
+каждому API вызову; их наличие зависит от провайдера.
+
+Локальная серия запускается из локального скратч-каталога инструментов
+(в репозиторий он не входит): сборка llama.cpp из предоставленных исходников,
+GGUF-модель и mmproj в локальных путях оператора, затем пилотный прогон
+с `--backend local` (или `--backend all` для парной серии API + local).
+
+Локальный backend принимает только loopback URL и не требует API ключа.
+Модель запускается с локальным alias на порту 8097.
+Источник исходников и GGUF сохраняется у оператора; runtime-параметры
+и PID запускаются локально и в репозиторий не попадают.
+Пилотный скрипт использует общий таймаут 900 секунд на запрос по умолчанию:
+`--model-timeout` меняет его для всех выбранных участников. У прямого
+`beatbench evaluate` стандартный лимит 300 секунд; `--model-call-timeout 900`
+применяет его к audio и common input modes. Таймаут одинаково применяется к
+Codex, API и local; лимиты Python остаются прежними. Таймаут
+записывается в manifest. Для сравнения используйте одинаковые настройки;
+истечение времени не даёт оценки качества карты.
+Скрипт запуска не изменяет уже работающий сервис на занятом порту.
+Он оставляет сервер работать; после пилотов можно остановить его по своему
+PID из launch.json. Автоматически серверы других задач не останавливаются.
+
+Прямой запуск одного условия:
+
+```powershell
+uv run beatbench evaluate datasets/baseline-business/song.ogg --backend local --endpoint http://127.0.0.1:8097/v1 --model gemma-4-E4B-it-UD-Q4_K_XL --input-mode python --model-call-timeout 900 --nps 2.5 --v2
+```
+
+Для картинок нужен соответствующий mmproj. Общие PNG и лимиты анализа те же,
+что у Codex; квантование, chat template и локальный inference runtime
+записываются отдельно и могут влиять на результат. Пустое место вместо
+неподдержанного изображения не подставляется.
+
+### Опциональные бесплатные API
+
+Скрипт запускает BB и YPM в обоих режимах по одному разу:
+
+```powershell
+uv run python tools/run_input_pilots.py --backend codex
+# OPENROUTER_API_KEY или BEATBENCH_KEY уже заданы в окружении:
+uv run python tools/run_input_pilots.py --backend api
+```
+
+Есть `--local-endpoint`, `--local-model`, `--key-file` для локального dotenv, `--free-model`, `--codex-model`,
+`--repeats`, фильтры `--input-mode` и `--track`. Один запрос модели ограничен
+900 секундами в пилотном скрипте; скрытые автоматические повторы API отключены.
+Перед OpenRouter скрипт проверяет суффикс `:free`, нулевые цены,
+поддержку images и tools через каталог провайдера. Автоматической замены на
+платную модель нет. Прямой `beatbench evaluate --backend api` допускает
+указанную пользователем модель и такой ценовой проверки не делает.
+Бесплатный провайдер может отказать из-за квоты или доступности.
+
+## Артефакты
+
+Новые прогоны создают уникальные каталоги
+`results/experiments/<mode>/<model>/<track>/<UTC-id>/`.
+Внутри: `experiment.json`, сигнал, спектрограммы, raw диалогов и инструментов,
+`results.json`/`status.json`, ZIP при успешной schema проверке.
+Пилотный индекс и снимки бесплатных моделей находятся в
+`.docs/evidence/input-modes/`. Старые отчёты скрипт не обновляет.
+
+`ok` означает завершение генерации, schema gate и автоматического scoring.
+Один пилот не даёт устойчивого рейтинга, а создание ZIP не подтверждает
+качество или загрузку карты в игре: для этого нужен отдельный playtest.
+
+После завершения серии `tools/audit_input_pilots.py --since <ISO-UTC> --output <JSON>`
+проверяет восемь пилотов Codex/local: реальные WAV/PNG хэши, парные настройки,
+ограничения sandbox, отсутствие raw audio и встроенных вызовов Codex, ZIP CRC.
+Успешный аудит допускает зафиксированные ошибки генерации: их `status` и
+отсутствующий score остаются в результате. Таймаут и `failed_info` не становятся
+нулевой оценкой качества.

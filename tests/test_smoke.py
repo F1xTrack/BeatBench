@@ -46,7 +46,7 @@ class FakeClient:
 
     @classmethod
     def factory(cls, replies):
-        def make(endpoint, key, model):
+        def make(endpoint, key, model, **kwargs):
             return cls(endpoint, key, model, replies)
         return make
 
@@ -125,18 +125,15 @@ def load_json(path: Path):
 def test_smoke_full_pipeline(env, monkeypatch):
     monkeypatch.setattr(
         pipeline, "ModelClient",
-        FakeClient.factory([info_reply(), difficulty_reply(),
-                            continuation_reply()]))
+        FakeClient.factory([info_reply(), difficulty_reply()]))
     out = pipeline.evaluate_track(env, "http://ep", "key", "m1", meta(),
                                   {"weights": DEFAULT_WEIGHTS})
 
-    expected = Path("results") / "m1" / "track"
-    assert out == expected
+    assert Path("results/experiments/audio/m1/track") in out.parents
     assert out.is_dir() and (out / "raw").is_dir()
 
     calls = sorted((out / "raw").glob("call_*.json"))
-    assert [load_json(c)["kind"] for c in calls] == [
-        "info", "difficulty", "difficulty_continue"]
+    assert [load_json(c)["kind"] for c in calls] == ["info", "difficulty"]
     for c in calls:
         payload = load_json(c)
         assert set(payload) >= {"call_index", "kind", "messages",
@@ -144,7 +141,7 @@ def test_smoke_full_pipeline(env, monkeypatch):
         assert payload["usage"] != {}
 
     fake = FakeClient.last_instance
-    assert len(fake.calls) == 3
+    assert len(fake.calls) == 2
     assert '"image_url"' in json.dumps(fake.calls[0][0])
 
     results = load_json(out / "results.json")

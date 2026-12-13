@@ -26,7 +26,7 @@ class FakeClient:
 
     @classmethod
     def factory(cls, replies):
-        def make(endpoint, key, model):
+        def make(endpoint, key, model, **kwargs):
             return cls(endpoint, key, model, replies)
         return make
 

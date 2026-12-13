@@ -19,3 +19,25 @@ datasets/
 tools/llama.cpp/
 tmp/
 .tmp_*
+
+# Local scratch and generated artifacts (kept on disk, never in the release)
+.omo/
+.codegraph/
+dist/
+maps/
+mods/
+ai_studio/
+ai_studio_neon/
+beatsaver_fixed/
+beatsaver_folders/
+analysis/
+tools/*
+!tools/v3_to_v2.py
+analytics/data/
+analytics/report_assets/
+analytics/ANALYTICS_REPORT*
+analytics/*.pdf
+analytics/*.html
+*.log
+*.zip
+*.mp4
