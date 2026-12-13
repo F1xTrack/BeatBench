@@ -12,7 +12,7 @@ BeatBench — офлайн-ориентированный eval-harness для п
 uv sync
 uv run beatbench evaluate track.mp3 \
   --endpoint https://api.example.com/v1 \
-  --key "$BEATBENCH_API_KEY" \
+  --key "$BEATBENCH_KEY" \
   --model MODEL_NAME \
   --title "Track Title" \
   --author "Artist" \
@@ -39,6 +39,23 @@ uv run beatbench review-map results/<model>/<track>/<run>
 ```
 
 Рубрика человеческой оценки использует пять осей: музыкальность, реакция на фразы, плотность и паузы, удобство игры, освещение и сцена.
+
+## Входные режимы и бэкенды
+
+Помимо прямого аудио (`--input-mode audio`), пайплайн поддерживает спектрограмму, гибрид и программный режим, в котором модель пишет и запускает собственный код анализа (`--input-mode python`). Бэкенды: OpenAI-совместимый API (`--backend api`), подписочный Codex CLI и локальный llama.cpp на loopback (`--backend local`); см. `docs/input-modes.md`.
+
+## Ручной прогон без API (replay)
+
+Если ответ берётся вручную из веб-интерфейса модели, folder-flow `replay` выдаёт stage-промпты, аудио и обложку, а затем оценивает вписанный ответ так же, как живой API-вызов:
+
+```sh
+uv run beatbench replay track.ogg --model gemini-web -d ExpertPlus
+uv run beatbench replay results/manual/gemini-web/<track>/<run-id>
+```
+
+## Альбомные цепочки
+
+Карты можно генерировать целыми альбомами: общий контекст (`album.json`) вплетается в каждый трек, а после каждого готового трека автоматически строится его отпечаток (палитра, окружение, мотивы) для следующих. Команды: `album-init`, `album-show`, `album-digest`, `album-render`, `album-ingest`, `album-reflect`; флаг `--album <path>` работает и в `evaluate`, и в `replay`.
 
 ## Документация
 

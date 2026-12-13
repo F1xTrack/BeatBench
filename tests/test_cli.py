@@ -25,12 +25,15 @@ def stub_track(monkeypatch, tmp_path, status="ok"):
 
     def fake_evaluate(audio_path, endpoint, key, model, meta, cfg,
                       constrained=False, v2=False, reasoning_effort=None,
-                      audio_fullrate=False):
+                      audio_fullrate=False, album=None, album_reflect=False,
+                      **mode_options):
         captured["key"] = key
         captured["audio"] = audio_path
         captured["v2"] = v2
         captured["reasoning_effort"] = reasoning_effort
         captured["audio_fullrate"] = audio_fullrate
+        captured["album"] = album
+        captured["album_reflect"] = album_reflect
         out = tmp_path / "out"
         out.mkdir(exist_ok=True)
         (out / "results.json").write_text(json.dumps({"status": status}),

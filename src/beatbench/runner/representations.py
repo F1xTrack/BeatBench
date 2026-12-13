@@ -16,6 +16,9 @@ SPECTROGRAM_SETTINGS = {
     "version": 2, "sample_rate": 44100, "n_fft": 1024, "hop_length": 128,
     "segment_seconds": 4.0, "width": 1400, "height": 480,
     "db_min": -80.0, "db_max": 0.0, "frequency_min": 40.0,
+    # Cap the number of segment panels so long tracks do not balloon the request
+    # payload (ImmersFree rejects oversized bodies with HTTP 413).
+    "max_segments": 20,
 }
 
 
@@ -46,12 +49,22 @@ def stage_signal(audio: Path, directory: Path) -> tuple[Path, dict]:
     return canonical, manifest
 
 
-def build_spectrograms(audio: Path, directory: Path) -> tuple[list[dict], dict]:
+def build_spectrograms(
+    audio: Path,
+    directory: Path,
+    segment_seconds: float | None = None,
+    max_segments: int | None = None,
+) -> tuple[list[dict], dict]:
     import matplotlib
     matplotlib.use("Agg")
     from matplotlib import pyplot as plt
 
     settings = dict(SPECTROGRAM_SETTINGS)
+    if segment_seconds is not None:
+        settings["segment_seconds"] = float(segment_seconds)
+    if max_segments is not None:
+        settings["max_segments"] = int(max_segments)
+
     signal, sr = librosa.load(audio, sr=settings["sample_rate"], mono=True)
     magnitude = np.abs(librosa.stft(signal, n_fft=settings["n_fft"],
                                     hop_length=settings["hop_length"]))
@@ -60,6 +73,11 @@ def build_spectrograms(audio: Path, directory: Path) -> tuple[list[dict], dict]:
                                    hop_length=settings["hop_length"])
     frequencies = librosa.fft_frequencies(sr=sr, n_fft=settings["n_fft"])
     duration = len(signal) / sr
+    # Adaptive segment length only when max_segments > 0; max_segments == 0 keeps strict segment_seconds (e.g. 4.0s).
+    seg = settings["segment_seconds"]
+    panel_count = int(np.ceil(duration / seg))
+    if settings["max_segments"] > 0 and panel_count > settings["max_segments"]:
+        seg = duration / settings["max_segments"]
     directory.mkdir(parents=True, exist_ok=True)
     parts = [{"type": "text", "text": (
         "The following images are fixed spectrograms of the complete supplied signal. "
@@ -68,12 +86,12 @@ def build_spectrograms(audio: Path, directory: Path) -> tuple[list[dict], dict]:
         "All panels use the same scale. No BPM, beat grid, detected onsets, section labels "
         "or proposed notes have been added. Infer music timing and structure yourself. "
         f"Signal duration: {duration:.6f} seconds. Overview is followed by consecutive "
-        "4-second panels; panel images do not change the requested full-track generation."
+        f"{seg:.2f}-second panels; panel images do not change the requested full-track generation."
     )}]
     images = []
     intervals = [("overview", 0.0, duration)] + [
-        (f"segment_{i:03d}", float(start), min(float(start + 4), duration))
-        for i, start in enumerate(np.arange(0, duration, settings["segment_seconds"]))
+        (f"segment_{i:03d}", float(start), min(float(start + seg), duration))
+        for i, start in enumerate(np.arange(0, duration, seg))
     ]
     for name, start, end in intervals:
         fig, ax = plt.subplots(figsize=(settings["width"] / 100, settings["height"] / 100), dpi=100)

@@ -11,6 +11,38 @@ from ..types import GeneratedPackage
 
 _ILLEGAL_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
+# Official base-game environments. The info prompt asks the model to pick one of
+# these for the track instead of defaulting to DefaultEnvironment.
+BASE_GAME_ENVIRONMENTS = frozenset({
+    "DefaultEnvironment", "TriangleEnvironment", "NiceEnvironment",
+    "BigMirrorEnvironment", "DragonsEnvironment", "KaleidoscopeEnvironment",
+    "InterscopeEnvironment", "SkrillexEnvironment", "BillieEnvironment",
+    "HalloweenEnvironment", "GagaEnvironment", "WeaveEnvironment",
+    "PyroEnvironment", "EDMEnvironment", "TheSecondEnvironment",
+    "LizzoEnvironment", "TheWeekndEnvironment", "RockMixtapeEnvironment",
+    "Dragons2Environment", "PanicEnvironment", "BTSEnvironment",
+    "KpopEnvironment", "ColliderEnvironment", "BritneyEnvironment",
+    "MonstercatEnvironment", "Monstercat2Environment", "CrabRaveEnvironment",
+    "GlassDesertEnvironment",
+})
+
+
+def resolve_environment(info: dict, fallback: str = "DefaultEnvironment") -> str:
+    """Return the model's environment choice, ignoring empty/placeholder values.
+
+    The info prompt uses an angle-bracket placeholder, so a model that copies the
+    skeleton verbatim must not leak "<...>" into Info.dat. Unknown or non-base-game
+    names fall back too, because they would not load in the base game.
+    """
+    raw = info.get("environmentName")
+    if isinstance(raw, str):
+        name = raw.strip()
+        if name and not (name.startswith("<") and name.endswith(">")):
+            for known in BASE_GAME_ENVIRONMENTS:
+                if known.casefold() == name.casefold():
+                    return known
+    return fallback
+
 
 def sanitize_folder(name: str) -> str:
     cleaned = _ILLEGAL_CHARS.sub("_", name).rstrip(". ")
@@ -28,6 +60,7 @@ def build_zip(pkg: GeneratedPackage, out_dir: Path, stem: str) -> Path:
         f"{pkg.info.get('songAuthorName') or 'Unknown Artist'}"
         f" - {pkg.info['songName']}")
     info = copy.deepcopy(pkg.info)
+    info["environmentName"] = resolve_environment(info)
     saber_colors = info.pop("saberColors", None)
     scene_colors = info.pop("sceneColors", None)
     zip_path = out_dir / f"{stem}.zip"

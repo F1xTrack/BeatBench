@@ -64,13 +64,35 @@ zero.
 
 ## Automated evidence
 
-The six offline axes from v5 remain model-blind, but each `score` now uses the
+The seven offline axes are model-blind, but each `score` now uses the
 0–100 range and also records its `raw_proxy_0_1`. The weighted geometric aggregate
 is shown as `experimental_score` on the same range. It is still a mathematical
 proxy, not the absolute quality rubric. In particular, timing detection,
 four-second section correlations, planar recovery estimates, and standard-light
 coverage cannot determine semantic phrasing, deliberate note economy, actual
 comfort, or rendered visual quality.
+
+The axes are: `musicality`, `movement`, `pattern_development`, `density_response`,
+`structural_understanding`, `readability`, `presentation`. The gameplay aggregate
+covers the first six; `presentation` is a separate experience axis — lighting, colors
+and design stay benchmarked but never distort the gameplay score, so adding lighting
+changes presentation evidence without shifting the gameplay aggregate.
+
+`structural_understanding`
+rewards macro-structure comprehension over blanket filling: rest discipline (notes
+must not fill inaudible/quiet sections), active response (audible sections are mapped),
+and expansion/contraction (density direction follows the audio-energy envelope). The
+parent prompt was revised (mapping-basics-v4-structure-first) to map-intent-first with
+an anti-filler clause, and the harness no longer auto-continues a map until 92% coverage:
+the model maps as far as it deliberately chooses, so a map ending before a quiet outro
+is not mechanically punished.
+
+Automated non-compensating caps (provisional engineering hypotheses, disclosed in the
+result as `caps`) can cap a difficulty score but never raise it and never manufacture one
+when evidence is unknown: pervasive fast same-hand returns cap the gameplay aggregate at
+0.39, and leaving most audible sections unmapped records a `major_unmapped_audible_sections`
+cap. These mirror the human-ratings non-compensation ceilings in spirit and stay
+separate from them.
 
 Use `beatbench judge-human <experiment-run-directory>` after playing a map to record
 the five player axes. Ratings are saved under a new, timestamped

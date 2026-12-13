@@ -6,8 +6,9 @@ import pytest
 import soundfile as sf
 
 from beatbench.types import GeneratedPackage
-from beatbench.scoring.review import review_package
+from beatbench.scoring.review import review_package, _BeatClock
 from beatbench.scoring.assessment import assess_package, geometric_score
+from beatbench.scoring import assessment
 
 
 @pytest.fixture
@@ -107,10 +108,11 @@ def test_bpm_reencoding_preserves_audio_and_movement_axes(package):
 
 
 def test_geometric_mean_penalizes_core_failure_and_missing_stays_unknown():
-    good = {k: {"score": 0.9} for k in ("musicality", "movement", "pattern_development", "readability")}
+    good = {k: {"score": 0.9} for k in assessment.WEIGHTS}
     bad = deepcopy(good)
     bad["musicality"]["score"] = 0.1
-    assert geometric_score(bad) < 0.45
+    assert geometric_score(bad) < 0.65
+    assert geometric_score(bad) < geometric_score(good)
     bad["musicality"]["score"] = None
     assert geometric_score(bad) is None
 
@@ -131,3 +133,44 @@ def test_arcs_and_chains_are_reviewed_without_disabling_assessment(package):
     result, assessed = assess(enriched)
     assert assessed["experimental_score"] is not None
     assert assessed["axes"]["movement"]["score"] is not None
+
+
+def _structure_features():
+    section = 4.0
+    duration = 32.0
+    edges = np.arange(0, duration + section, section)
+    audible = np.array([False, False, True, True, True, True, True, True])
+    silence = -50.0
+    levels = silence + 20.0 * audible.astype(float)
+    return {"duration": duration, "edges": edges, "levels": levels,
+            "audible": audible, "silence_threshold": silence}
+
+
+def _clock():
+    return _BeatClock(120.0, [])
+
+
+def test_structure_axis_penalizes_filling_quiet_sections():
+    features = _structure_features()
+    clock = _clock()
+    # One note in the middle of every 4-second window (beat = t*2).
+    def notes_in(windows):
+        return [{"b": float(8 * k + 4), "x": 0, "y": 0, "c": 0, "d": 1}
+                for k in windows]
+    filler = assessment._structure(notes_in(range(8)), clock, features, {})
+    respectful = assessment._structure(notes_in(range(2, 8)), clock, features, {})
+    assert filler["evidence"]["quiet_note_fraction"] > 0.0
+    assert respectful["evidence"]["quiet_note_fraction"] == 0.0
+    assert respectful["score"] > filler["score"]
+
+
+def test_structure_axis_rewards_active_response_on_audible_sections():
+    features = _structure_features()
+    clock = _clock()
+    empty_audible = assessment._structure(
+        [{"b": 4.0, "x": 0, "y": 0, "c": 0, "d": 1}], clock, features, {})
+    mapped_audible = assessment._structure(
+        [{"b": float(8 * k + 4), "x": 0, "y": 0, "c": 0, "d": 1} for k in range(2, 8)],
+        clock, features, {})
+    assert mapped_audible["score"] > empty_audible["score"]
+

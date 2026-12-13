@@ -12,14 +12,18 @@ promoted back to quality ratings.
 ## Why the previous number is not a quality rating
 
 The legacy weighted average lets independent bonuses compensate for fundamental
-gameplay failures. A map can receive large contributions from format validity,
-endpoint coverage and a simplistic duplicate-cell check before musicality is
-considered. Those signals cannot establish that a map is enjoyable.
+gameplay failures. In the latest Luna spectrogram Bassline Business pilot,
+`playability=1` contributes 0.30 and the endpoint-only coverage check contributes
+approximately 0.1792 of the final 0.6967. Together they supply almost 0.48 before
+musicality is considered. Absence of obvious duplicate cells and a note near the
+end cannot establish that a map is enjoyable.
 
 The legacy reset detector compares adjacent notes across both hands and ignores
-cut direction. Other defects include density windows that depend on declared
-BPM, endpoint-only coverage, accidental onset matches and treating mod presence
-as mod quality. These old metrics remain reproducibility data only.
+cut direction. The Python Bassline Business map has 488 downward notes, 244 per
+hand in fixed cells, yet receives playability 1.0 and zero resets. Other defects:
+four-beat density windows depend on the model's BPM, the last note substitutes
+for coverage, chance onset matches are rewarded, and mod presence substitutes
+for mod quality. These old metrics remain reproducibility data only.
 
 The existing v2 proposal is not promoted: a revised weighted sum still permits
 compensation, a bottom audio percentile is not silence, and arbitrary event
@@ -41,6 +45,7 @@ Existing results, analytics reports and source maps are not rewritten.
 
 ```powershell
 beatbench review-map "path\to\map.zip" --target-nps 2.5
+beatbench review-map "datasets\your-precious-moon"
 beatbench review-map "path\to\map.zip" --json-only
 ```
 
@@ -51,10 +56,11 @@ format. Other characteristics and V4 require future support and are not rated.
 No model calls or API spending are needed.
 
 `--json-only` skips audio analysis explicitly and records that scope. It cannot
-establish musical timing. Lighting diagnostics also expose event value counts
-and declared native/per-difficulty scene palettes. A valid RGB pair is
-authoring evidence, not a theme-fit score; color selection by light events must
-also be inspected.
+establish musical timing. The Luna old/prompt-only/final comparison uses this
+mode, with duration from the experiment JSON for whole-track NPS. Lighting
+diagnostics also expose event value counts and declared native/per-difficulty
+scene palettes. A valid RGB pair is authoring evidence, not a theme-fit score;
+color selection by light events must also be inspected.
 
 ## Six experimental axes and a separate validity gate
 

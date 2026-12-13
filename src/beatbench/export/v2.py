@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ..types import GeneratedPackage
 from .colors import apply_palette
-from .packager import _valid_saber_colors, sanitize_folder
+from .packager import _valid_saber_colors, resolve_environment, sanitize_folder
 
 CUT_DIRECTION_OK = {0, 1, 2, 3, 4, 5, 6, 7, 8}
 
@@ -51,7 +51,7 @@ def convert_info_v3_to_v2(info: dict) -> dict:
         "_previewDuration": float(info.get("previewDuration", 10.0)),
         "_songFilename": info.get("songFilename", "song.ogg"),
         "_coverImageFilename": info.get("coverImageFilename", "cover.png"),
-        "_environmentName": info.get("environmentName", "DefaultEnvironment"),
+        "_environmentName": resolve_environment(info),
         "_songTimeOffset": info.get("songTimeOffset", 0.0),
         "_colorSchemes": copy.deepcopy(info.get("colorSchemes", [])),
         "_difficultyBeatmapSets": sets_out,

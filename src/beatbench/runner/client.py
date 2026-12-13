@@ -9,9 +9,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from openai import OpenAI
+from openai import APIConnectionError, APITimeoutError, OpenAI
 
 _THINK_RE = re.compile(r"<think>(.*?)</think>", re.DOTALL)
+
+
+# Network-ish errors are transient: retry with backoff and fall back to
+# non-streaming so a flaky stream never fails a full benchmark run.
+_MAX_TRANSIENT_RETRIES = 3
 
 
 @dataclass
@@ -74,14 +79,34 @@ class ModelClient:
             self.call_index += 1
             live = _LiveStreamLog(self.live_dir, self.call_index, self.model)
             kwargs.update(stream=True, stream_options={"include_usage": True})
-        try:
-            resp = self._client.chat.completions.create(**kwargs) if live is None else None
-            if live is not None:
-                resp = self._collect_stream(kwargs, live)
-        except Exception as exc:
-            if live is not None:
-                live.finish("error", f"{type(exc).__name__}: {exc}")
-            raise
+
+        resp = None
+        max_attempts = _MAX_TRANSIENT_RETRIES
+        for attempt in range(1, max_attempts + 1):
+            try:
+                if live is not None:
+                    # _collect_stream finishes the live log itself on complete/error.
+                    resp = self._collect_stream(kwargs, live)
+                else:
+                    resp = self._client.chat.completions.create(**kwargs)
+                break
+            except Exception as exc:
+                transient = isinstance(exc, (APIConnectionError, APITimeoutError,
+                                             ConnectionError, TimeoutError))
+                if not transient:
+                    if live is not None:
+                        live.finish("error", f"{type(exc).__name__}: {exc}")
+                    raise
+                if live is not None:
+                    # Stream flaked at the connection level: retire it and retry
+                    # non-streaming so a flaky provider cannot fail the whole run.
+                    live.finish("error", f"{type(exc).__name__}: {exc}")
+                    live = None
+                    kwargs.pop("stream", None)
+                    kwargs.pop("stream_options", None)
+                if attempt >= max_attempts:
+                    raise
+                time.sleep(2 * attempt)
         elapsed = time.monotonic() - start
         if not resp.choices:
             error = (getattr(resp, "model_extra", None) or {}).get("error")
@@ -269,3 +294,29 @@ def extract_json(text: str) -> dict:
             if depth == 0:
                 return json.loads(text[start:end + 1])
     raise ValueError("unbalanced JSON")
+
+
+class ReplayClient:
+    """Return pre-supplied responses verbatim, as if they came from a live API call.
+
+    Lets a manually obtained model reply (e.g. pasted verbatim from a web UI, with
+    its chain-of-thought) run through the exact same generation/gate/scoring path:
+    raw logs, `.reasoning.md` capture, gate, scores and packaging are identical to a
+    real API run. No network is used.
+    """
+
+    def __init__(self, replies: list[ChatReply], model: str):
+        self.model = model
+        self.replies = list(replies)
+        self._index = 0
+
+    def chat(self, messages, response_format=None, reasoning_effort=None, tools=None):
+        if self._index < len(self.replies):
+            reply = self.replies[self._index]
+        elif self.replies:
+            # Exhausted (unexpected extra call, e.g. a JSON retry): repeat the last.
+            reply = self.replies[-1]
+        else:
+            reply = ChatReply("{}", {}, 0.0)
+        self._index += 1
+        return reply

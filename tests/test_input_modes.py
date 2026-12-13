@@ -59,7 +59,37 @@ def test_all_stages_use_the_same_supplied_signal_without_loading_audio(monkeypat
         assert not any(p.get("type") == "input_audio" for p in messages[1]["content"])
 
 
-def test_common_mode_pipeline_continues_scores_and_preserves_previous_runs(monkeypatch, tmp_path, audio):
+def test_hybrid_mode_prepends_native_audio_to_spectrogram_parts(monkeypatch, audio):
+    # hybrid must include BOTH the native audio part and the spectrogram parts.
+    parts = [{"type": "text", "text": "shared signal"}]
+    meta = TrackMeta(title="T", bpm=120)
+    info = {"beatsPerMinute": 120}
+    stages = [prompts.build_info_messages(meta, None, audio, signal_parts=parts, hybrid_audio=True),
+              prompts.build_difficulty_messages(meta, info, "ExpertPlus", None, audio,
+                                                signal_parts=parts, hybrid_audio=True),
+              prompts.build_continuation_messages(meta, info, "ExpertPlus", {"colorNotes": []},
+                                                  None, audio, signal_parts=parts, hybrid_audio=True)]
+    for messages in stages:
+        content = messages[1]["content"]
+        # audio part comes first, then the spectrogram/text signal parts
+        assert any(p.get("type") == "input_audio" for p in content)
+        assert content[0] == parts[0] or (len(content) > 1 and content[1] == parts[0])
+        # the shared signal (spectrogram parts) is still present in full
+        assert parts[0] in content
+
+
+def test_hybrid_is_rejected_for_codex_local_backends():
+    from beatbench.runner import pipeline
+    import pytest
+    for backend in ("codex", "local"):
+        with pytest.raises(ValueError):
+            pipeline.evaluate_track(
+                Path("x.ogg"), "ep", "key", "m", TrackMeta(title="T"),
+                {}, input_mode="hybrid", backend=backend)
+
+
+
+def test_common_mode_pipeline_scores_and_preserves_previous_runs(monkeypatch, tmp_path, audio):
     monkeypatch.chdir(tmp_path)
     previous = Path("results/example/test/raw/call_1.json")
     previous.parent.mkdir(parents=True)
@@ -69,11 +99,10 @@ def test_common_mode_pipeline_continues_scores_and_preserves_previous_runs(monke
             "difficultyBeatmapSets":[{"_beatmapCharacteristicName":"Standard", "_difficultyBeatmaps":[
                 {"_difficulty":"ExpertPlus", "_beatmapFilename":"ExpertPlus.dat"}]}]}
     dat = {"version":"3.3.0", "colorNotes":[{"b":1,"x":0,"y":0,"c":0,"d":1}],"basicBeatmapEvents":[]}
-    tail = {"colorNotes":[{"b":15,"x":1,"y":0,"c":1,"d":0}], "basicBeatmapEvents":[]}
     class Client:
         def __init__(self,*args,**kwargs):
             assert kwargs["timeout"] == 900
-            self.replies = iter([{"info":info}, dat, tail])
+            self.replies = iter([{"info":info}, dat])
         def chat(self,messages,**kwargs):
             assert not any(p.get("type")=="input_audio" for m in messages for p in (m.get("content") if isinstance(m.get("content"),list) else []))
             return ChatReply(json.dumps(next(self.replies)), {}, .01)
@@ -87,7 +116,8 @@ def test_common_mode_pipeline_continues_scores_and_preserves_previous_runs(monke
     assert manifest["model_call_timeout_seconds"] == 900
     assert (out/"test.zip").exists() and (out/"test-v2.zip").exists()
     assert previous.read_text()=="keep"
-    assert json.loads((out/"raw/call_3.json").read_text())["kind"]=="difficulty_continue"
+    kinds=[json.loads(p.read_text())["kind"] for p in sorted((out/"raw").glob("call_*.json"))]
+    assert kinds==["info","difficulty"]
 
 
 def test_tool_loop_preserves_tool_protocol_usage_and_run_wide_budget(tmp_path):
@@ -204,6 +234,43 @@ def test_sandbox_freezes_worker_and_stages_only_signal(audio):
         assert with_source.worker_path.parent == with_source.input_dir.parent
     finally:
         with_source.close()
+
+
+def test_free_model_guard_rejects_paid_or_incompatible_catalog(monkeypatch):
+    import importlib.util
+    file = Path(__file__).parents[1] / "tools/run_input_pilots.py"
+    if not file.is_file():
+        pytest.skip("tools/run_input_pilots.py is local scratch tooling")
+    spec = importlib.util.spec_from_file_location("input_pilots_test", file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    row = {"id":"example:free", "pricing":{"prompt":"0","completion":"0"},
+           "architecture":{"input_modalities":["text","image"]}, "supported_parameters":["tools"]}
+    class Response:
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def read(self):return json.dumps({"data":[row]}).encode()
+    monkeypatch.setattr(module.urllib.request,"urlopen",lambda *a,**k:Response())
+    # Compatible free model is accepted when free is required.
+    assert module.openrouter_model("example:free", require_free=True)["id"] == "example:free"
+    # Nonzero pricing is rejected when free is required.
+    row["pricing"]["prompt"] = "0.01"
+    with pytest.raises(ValueError, match="nonzero"):
+        module.openrouter_model("example:free", require_free=True)
+    row["pricing"]["prompt"] = "0"
+    # Images and tools are required regardless of the free flag.
+    row["supported_parameters"] = []
+    with pytest.raises(ValueError, match="images and tools"):
+        module.openrouter_model("example:free")
+    row["supported_parameters"] = ["tools"]
+    # A paid model id is rejected when free is required.
+    row["id"] = "example:paid"
+    with pytest.raises(ValueError, match="allow-paid-openrouter"):
+        module.openrouter_model("example:paid", require_free=True)
+    # Unknown model ids are rejected.
+    row["id"] = "example:paid"
+    with pytest.raises(ValueError, match="not found"):
+        module.openrouter_model("does-not-exist")
 
 
 def test_local_backend_rejects_external_endpoint_before_creating_run(audio, tmp_path):

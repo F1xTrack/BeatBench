@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 import soundfile as sf
 
 from beatbench.types import GeneratedPackage
@@ -14,6 +15,8 @@ from beatbench.scoring.playability import validate_playability
 from beatbench.scoring.schema_check import check_schema
 from beatbench.scoring.sync import validate_sync
 
+REPO_ROOT = Path(__file__).parent.parent
+V2_MAP = REPO_ROOT / "datasets" / "your-precious-moon"
 NOTE_COUNT = 200
 TOTAL_BEATS = 64
 
@@ -86,12 +89,11 @@ def make_quiet_wav(tmp_path: Path) -> Path:
 
 def load_v2_pkg(tmp_path: Path) -> GeneratedPackage:
     audio = make_quiet_wav(tmp_path)
-    info = {"_version": "2.1.0", "_songName": "Synthetic V2",
-            "_songFilename": "song.ogg", "_difficultyBeatmapSets": []}
-    difficulties = {
-        "ExpertStandard.dat": {"_version": "2.0.0", "_notes": [], "_obstacles": []},
-        "HardStandard.dat": {"_version": "2.0.0", "_notes": [], "_obstacles": []},
-    }
+    info = json.loads((V2_MAP / "Info.dat").read_text(encoding="utf-8"))
+    difficulties = {}
+    for fname in ("ExpertStandard.dat", "HardStandard.dat"):
+        difficulties[fname] = json.loads(
+            (V2_MAP / fname).read_text(encoding="utf-8"))
     return GeneratedPackage(info=info, difficulties=difficulties,
                             audio_path=audio, cover_path=None)
 
@@ -120,6 +122,8 @@ def test_golden_positive_synthetic_v3_passes_gate_and_scores(tmp_path):
 
 
 def test_golden_negative_real_v2_map_fails_gate_without_raising(tmp_path):
+    if not (V2_MAP / "Info.dat").is_file():
+        pytest.skip("local dataset is not part of the release tree")
     pkg = load_v2_pkg(tmp_path)
     ok, errors = check_schema(pkg)
     assert ok is False

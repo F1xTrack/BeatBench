@@ -70,7 +70,7 @@ class FakeClient:
 
     @classmethod
     def factory(cls, replies):
-        def make(endpoint, key, model):
+        def make(endpoint, key, model, **kwargs):
             return cls(endpoint, key, model, replies)
         return make
 
@@ -128,8 +128,7 @@ def test_full_success_builds_zip_and_results(env, monkeypatch):
     out = pipeline.evaluate_track(env, "http://ep", "key", "m1", meta(),
                                   {"weights": DEFAULT_WEIGHTS})
 
-    expected = Path("results") / "m1" / "track"
-    assert out == expected
+    assert Path("results/experiments/audio/m1/track") in out.parents
     assert out.is_dir() and (out / "raw").is_dir()
 
     calls = raw_calls(out)
@@ -245,67 +244,20 @@ def test_full_coverage_skips_continuation(env, monkeypatch):
     assert load_json(out / "results.json")["status"] == "ok"
 
 
-def test_partial_map_gets_continuation_and_merge(tmp_path, monkeypatch):
+def test_no_continuation_even_for_short_map(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     wav = write_wav(tmp_path, 6.0)
     monkeypatch.setattr(pipeline, "ModelClient",
                         FakeClient.factory([info_reply(),
-                                            json.dumps(make_partial()),
-                                            json.dumps(TAIL_FRAGMENT)]))
+                                            json.dumps(make_partial())]))
     out = pipeline.evaluate_track(wav, "http://ep", "key", "m1", meta(),
                                   {"weights": DEFAULT_WEIGHTS})
 
     fake = FakeClient.last_instance
-    assert len(fake.calls) == 3
+    assert len(fake.calls) == 2
     kinds = [load_json(c)["kind"] for c in raw_calls(out)]
-    assert kinds == ["info", "difficulty", "difficulty_continue"]
-
-    cont_text = text_of_call(fake.messages_only[2])
-    assert "ends at beat 8.5" in cont_text
-    assert "Continue both notes and lighting through the remaining musical sections" in cont_text
-    assert "continuing from beat 8.5" in cont_text
-
-    with zipfile.ZipFile(out / "track.zip") as z:
-        merged = load_json_text(z, "Artist - Test/ExpertPlus.dat")
-    beats = [n["b"] for n in merged["colorNotes"]]
-    assert beats == sorted(beats) and max(beats) == 14
-    seam = [n for n in merged["colorNotes"]
-            if (n["b"], n["x"], n["y"], n["c"]) == (8.5, 2, 0, 1)]
-    assert len(seam) == 1
-
-    results = load_json(out / "results.json")
-    assert results["status"] == "ok"
-
-
-def test_continuation_merges_arcs_and_multiblocks():
-    base = {"colorNotes": [{"b": 0, "x": 0, "y": 0, "c": 0, "d": 1}],
-            "sliders": [], "burstSliders": [], "basicBeatmapEvents": []}
-    merged = pipeline._merge_fragment(base, V3_ELEMENT_FRAGMENT)
-    assert merged["sliders"] == V3_ELEMENT_FRAGMENT["sliders"]
-    assert merged["burstSliders"] == V3_ELEMENT_FRAGMENT["burstSliders"]
-    assert pipeline._coverage_fraction(merged, 120.0, 8.0) == 1.0
-
-
-def test_continuation_garbage_yields_warning_but_ok(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    wav = write_wav(tmp_path, 6.0)
-    monkeypatch.setattr(pipeline, "ModelClient",
-                        FakeClient.factory([info_reply(),
-                                            json.dumps(make_partial()),
-                                            GARBAGE]))
-    out = pipeline.evaluate_track(wav, "http://ep", "key", "m1", meta(),
-                                  {"weights": DEFAULT_WEIGHTS})
-
-    fake = FakeClient.last_instance
-    assert len(fake.calls) == 4
-    kinds = [load_json(c)["kind"] for c in raw_calls(out)]
-    assert kinds == ["info", "difficulty",
-                     "difficulty_continue", "difficulty_continue"]
-
-    results = load_json(out / "results.json")
-    assert results["status"] == "ok"
-    assert any(err.startswith("map ends at") for err in results["errors"])
-    assert (out / "track.zip").exists()
+    assert kinds == ["info", "difficulty"]
+    assert not any("difficulty_continue" in k for k in kinds)
 
 
 def test_build_zip_tolerates_missing_keys(tmp_path):
@@ -352,7 +304,7 @@ class SequenceClient:
 
     @classmethod
     def factory(cls, steps):
-        def make(endpoint, key, model):
+        def make(endpoint, key, model, **kwargs):
             return cls(endpoint, key, model, steps)
         return make
 
@@ -432,20 +384,18 @@ def test_scoring_exception_persists_status_and_keeps_generation(env, monkeypatch
     assert not (out / "track.zip").exists()
 
 
-def test_raw_cleared_on_rerun(env, monkeypatch):
-    monkeypatch.setattr(pipeline, "ModelClient",
-                        FakeClient.factory([info_reply(), json.dumps(DIFF)]))
-    out = pipeline.evaluate_track(env, "http://ep", "key", "m1", meta(),
-                                  {"weights": DEFAULT_WEIGHTS})
-    (out / "raw" / "call_99.json").write_text("{}", encoding="utf-8")
+def test_reruns_use_fresh_experiment_dirs(env, monkeypatch):
+    def run_once():
+        monkeypatch.setattr(pipeline, "ModelClient",
+                            FakeClient.factory([info_reply(), json.dumps(DIFF)]))
+        return pipeline.evaluate_track(env, "http://ep", "key", "m1", meta(),
+                                       {"weights": DEFAULT_WEIGHTS})
 
-    monkeypatch.setattr(pipeline, "ModelClient",
-                        FakeClient.factory([info_reply(), json.dumps(DIFF)]))
-    pipeline.evaluate_track(env, "http://ep", "key", "m1", meta(),
-                            {"weights": DEFAULT_WEIGHTS})
-
-    names = sorted(p.name for p in raw_calls(out))
-    assert names == ["call_1.json", "call_2.json"]
+    out1 = run_once()
+    assert sorted(p.name for p in raw_calls(out1)) == ["call_1.json", "call_2.json"]
+    out2 = run_once()
+    assert out1 != out2
+    assert sorted(p.name for p in raw_calls(out2)) == ["call_1.json", "call_2.json"]
 
 
 def test_raw_logs_capture_reasoning_field_and_markdown_file(env, monkeypatch):
