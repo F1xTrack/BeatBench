@@ -1,8 +1,30 @@
-name: Offline checks
-on: [push, pull_request]
+name: Benchmark checks
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 jobs:
+  clients:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker build -t beatbench-agent-sandbox:ci -f sandbox/Dockerfile sandbox
+      - name: Check CLI startup without network, login or model requests
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges:true --tmpfs /tmp:mode=1777 \
+            --tmpfs /home/agent:uid=1001,gid=1001,mode=0700 \
+            --entrypoint /bin/sh beatbench-agent-sandbox:ci -ec '
+              codex exec --help 2>&1 | grep -F -- "--dangerously-bypass-approvals-and-sandbox"
+              claude --help 2>&1 | grep -F -- "--dangerously-skip-permissions"
+              agy --help 2>&1 | grep -F -- "--dangerously-skip-permissions"
+              opencode --standalone run --help 2>&1 | grep -F -- "--auto"
+            '
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -16,6 +38,6 @@ jobs:
       - run: uvx ruff@0.17.8 check --select E9,F63,F7,F82 src tests tools sandbox
       - run: docker build -t beatbench-egress-proxy:test -f sandbox/Dockerfile.proxy sandbox
       - run: docker build -t beatbench-sandbox-stub:test -f sandbox/Dockerfile.stub sandbox
-      - run: uv run --frozen pytest -q
+      - run: uv run --frozen pytest -q -rs
       - run: uv run --frozen python tools/calibrate_v8.py
       - run: uv build --wheel

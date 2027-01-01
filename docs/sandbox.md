@@ -84,9 +84,9 @@ docker build -t beatbench-sandbox-stub:latest -f sandbox/Dockerfile.stub sandbox
 
 The real image installs official packages
 `@openai/codex@0.180.0`, `@anthropic-ai/claude-code@2.1.358`,
-`@opencode/cli@2.7.0`, and the official Antigravity CLI installer
-(`https://antigravity.google/cli/install.sh`, checksum-verified by the
-installer). Versions are build args in `sandbox/Dockerfile` for pinning.
+`@opencode/cli@2.7.0`, and Antigravity CLI 1.6.7. The Dockerfile checks
+the Linux amd64 or arm64 archive against a pinned SHA-512 from Google's
+release manifests. Update both checksums when changing that release.
 
 Environment overrides: `BEATBENCH_SANDBOX_IMAGE`,
 `BEATBENCH_PROXY_IMAGE`, `BEATBENCH_AUTH_VOLUME_PREFIX` (default

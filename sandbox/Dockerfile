@@ -4,7 +4,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 ARG CODEX_VERSION=0.180.0
 ARG CLAUDE_CODE_VERSION=2.1.358
 ARG OPENCODE_VERSION=2.7.0
-ARG AGY_INSTALL_URL=https://antigravity.google/cli/install.sh
+ARG AGY_RELEASE=1.6.7-6098544143237120
 ARG AGENT_UID=1001
 ARG AGENT_GID=1001
 
@@ -31,10 +31,19 @@ RUN npm install -g --no-audit --no-fund \
         "@opencode/cli@${OPENCODE_VERSION}" \
     && npm cache clean --force
 
-# Official Antigravity CLI installer (Linux glibc build, checksum verified by installer).
-RUN mkdir -p /tmp/agy-install \
-    && curl -fsSL "${AGY_INSTALL_URL}" | env HOME=/tmp/agy-install bash -s -- --dir /usr/local/bin \
-    && rm -rf /tmp/agy-install
+# Pinned archives from the official Antigravity CLI Linux release manifests.
+RUN case "$(dpkg --print-architecture)" in \
+      amd64) archive=linux-x64/cli_linux_x64.tar.gz; \
+        checksum=2de21550d8eebf98b21e7c5bbb430dadece3dc66a1ae021cab3feeab2fe42b76fc5729f446f4d7158f645225034b78465dcbdbcda4b7cab20500744de58fba6b ;; \
+      arm64) archive=linux-arm/cli_linux_arm64.tar.gz; \
+        checksum=07912ba513449f8804faf28dccf258482a104121f1c661f517f61dba1518533abcccef3451ef7b0463648a7260745ef2f088964a1c2de82d9727aacbab57eddd ;; \
+      *) exit 1 ;; \
+    esac \
+    && curl -fsSL --retry 3 "https://storage.googleapis.com/antigravity-public/antigravity-cli/${AGY_RELEASE}/${archive}" -o /tmp/agy.tar.gz \
+    && echo "$checksum  /tmp/agy.tar.gz" | sha512sum -c - \
+    && tar -xzf /tmp/agy.tar.gz -C /tmp antigravity \
+    && install -m 0755 /tmp/antigravity /usr/local/bin/agy \
+    && rm /tmp/agy.tar.gz /tmp/antigravity
 
 RUN groupadd --gid "${AGENT_GID}" agent \
     && useradd --uid "${AGENT_UID}" --gid "${AGENT_GID}" --home-dir /home/agent --create-home --shell /usr/sbin/nologin agent \

@@ -559,6 +559,14 @@ def test_sandbox_static_assets_are_unprivileged():
     assert (SANDBOX / "auth.py").is_file()
 
 
+def test_agent_image_pins_antigravity_download():
+    import re
+    source = (SANDBOX / "Dockerfile").read_text("utf-8")
+    assert "install.sh" not in source
+    assert "sha512sum -c" in source
+    assert len(set(re.findall(r"\b[a-f0-9]{128}\b", source))) == 2
+
+
 # --- optional real Docker stub end-to-end --------------------------------
 
 
