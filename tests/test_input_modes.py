@@ -162,14 +162,14 @@ def test_codex_transports_images_and_rejects_builtin_tool_activity(monkeypatch,t
         out.write_text('{"beatbench_tool":{"code":"print(1)"}}')
         return type("Result",(),{"returncode":0,"stderr":"","stdout":json.dumps({"type":"turn.completed","usage":{"input_tokens":5,"output_tokens":2}})})()
     monkeypatch.setattr(codex_client.subprocess,"run",run)
-    reply=CodexClient("gpt-5.6-luna",tmp_path,timeout=900).chat([{"role":"user","content":[image_part(image)]}],tools=[{}])
+    reply=CodexClient("test-model",tmp_path,timeout=900).chat([{"role":"user","content":[image_part(image)]}],tools=[{}])
     assert reply.tool_calls[0]["function"]["name"]=="python"
     assert reply.usage["prompt_tokens"]==5
     def bad_run(cmd,**kwargs):
         return type("Result",(),{"returncode":0,"stderr":"","stdout":'{"item":{"type":"command_execution"}}'})()
     monkeypatch.setattr(codex_client.subprocess,"run",bad_run)
     with pytest.raises(RuntimeError,match="out-of-contract"):
-        CodexClient("gpt-5.6-luna",tmp_path).chat([])
+        CodexClient("test-model",tmp_path).chat([])
 
 
 def test_api_surfaces_http_200_provider_error_and_bounds_requests(monkeypatch):
@@ -206,7 +206,7 @@ def test_subscription_and_local_cli_need_no_api_key(monkeypatch, audio, tmp_path
     monkeypatch.setattr(module, "evaluate_track", evaluate)
     result = CliRunner().invoke(module.app, ["evaluate", str(audio), "--backend", backend,
                                "--endpoint", "http://127.0.0.1:8097/v1",
-                               "--model", "gpt-5.6-luna", "--input-mode", "python"])
+                               "--model", "test-model", "--input-mode", "python"])
     assert result.exit_code == 0
     assert seen["backend"] == backend and seen["input_mode"] == "python"
 

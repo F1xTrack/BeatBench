@@ -72,7 +72,7 @@ Validation includes adversarial timing shifts, repeated downstrokes, fast return
 one tail note, missing audio, unsupported geometry, mod flags, target changes,
 lighting removal and BPM reencoding. Freeze these rules before the next model
 series, then calibrate with blind played pairs and held-out songs/players.
-Do not tune thresholds to force the desired Astra/Luna gap on today's examples.
+Do not tune thresholds to force a desired gap between models.
 
 ```powershell
 beatbench review-map MAP.zip

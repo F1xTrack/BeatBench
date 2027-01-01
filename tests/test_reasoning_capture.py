@@ -27,7 +27,7 @@ def test_tokens_without_summary_remain_explicitly_missing(tmp_path):
     raw.mkdir()
     text = json.dumps({"type": "turn.completed", "usage": {"output_tokens": 4000}})
     (raw / "codex_001.jsonl").write_text(text)
-    save_codex_trace(raw, 1, text, "gpt-6-luna", "high", "detailed")
+    save_codex_trace(raw, 1, text, "test-model", "high", "detailed")
     result, path = analyze_reasoning(tmp_path)
     assert result["capture_status"] == "not_returned"
     assert result["summary_items"] == 0
@@ -45,7 +45,7 @@ def test_timeout_preserves_partial_summary(monkeypatch, tmp_path):
         raise subprocess.TimeoutExpired(cmd, 1, output=text.encode(), stderr=b"partial")
     monkeypatch.setattr(codex_client.subprocess, "run", fail)
     with pytest.raises(subprocess.TimeoutExpired):
-        CodexClient("gpt-6-luna", tmp_path, timeout=1).chat([], reasoning_effort="high")
+        CodexClient("test-model", tmp_path, timeout=1).chat([], reasoning_effort="high")
     data = json.loads((tmp_path / "codex_001.reasoning.json").read_text())
     assert data["timed_out"] and data["availability"] == "captured"
     assert (tmp_path / "codex_001.jsonl").read_text() == text
@@ -61,7 +61,7 @@ def test_reasoning_does_not_enter_next_model_context(monkeypatch, tmp_path):
         events = [{"type": "item.completed", "item": {"type": "reasoning", "id": "r", "text": "prior secret summary"}}]
         return type("Result", (), {"returncode": 0, "stderr": "", "stdout": "\n".join(map(json.dumps, events))})()
     monkeypatch.setattr(codex_client.subprocess, "run", run)
-    client = CodexClient("gpt-6-luna", tmp_path)
+    client = CodexClient("test-model", tmp_path)
     reply = client.chat([{"role": "user", "content": "map"}])
     assert reply.reasoning_metadata["kind"] == "provider_reasoning_summary"
     client.chat([{"role": "user", "content": "next map"}])
@@ -90,7 +90,7 @@ def test_analysis_distinguishes_heading_only_text_and_keeps_capture_settings(tmp
     path = raw / "codex_001.jsonl"
     path.write_text(text, encoding="utf-8")
     original = path.read_bytes()
-    save_codex_trace(raw, 1, text, "gpt-6-luna", "high", "detailed", timed_out=True)
+    save_codex_trace(raw, 1, text, "test-model", "high", "detailed", timed_out=True)
     (raw / "python_001.json").write_text('{"unfinished', encoding="utf-8")
     result, output = analyze_reasoning(tmp_path)
     assert result["heading_only_summary_items"] == 1
@@ -106,7 +106,7 @@ def test_source_hash_uses_original_file_bytes_with_windows_newlines(tmp_path):
     text = '{"type":"turn.completed","usage":{}}\n'
     path = tmp_path / "codex_001.jsonl"
     path.write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
-    trace = save_codex_trace(tmp_path, 1, text, "gpt-6-luna", "high", "detailed")
+    trace = save_codex_trace(tmp_path, 1, text, "test-model", "high", "detailed")
     assert trace["source_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
     assert trace["normalized_stdout_sha256"] == hashlib.sha256(text.encode("utf-8")).hexdigest()
     assert trace["source_sha256"] != trace["normalized_stdout_sha256"]

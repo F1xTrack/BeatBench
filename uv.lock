@@ -44,7 +44,7 @@ wheels = [
 
 [[package]]
 name = "beatbench"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "jsonschema" },
@@ -54,6 +54,7 @@ dependencies = [
     { name = "openai" },
     { name = "pyyaml" },
     { name = "rich" },
+    { name = "scipy" },
     { name = "soundfile" },
     { name = "typer" },
 ]
@@ -74,6 +75,7 @@ requires-dist = [
     { name = "openai", specifier = ">=1.40" },
     { name = "pyyaml" },
     { name = "rich" },
+    { name = "scipy" },
     { name = "soundfile", specifier = ">=0.14.0" },
     { name = "typer", specifier = ">=0.12" },
 ]

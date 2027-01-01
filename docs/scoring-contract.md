@@ -12,15 +12,13 @@ promoted back to quality ratings.
 ## Why the previous number is not a quality rating
 
 The legacy weighted average lets independent bonuses compensate for fundamental
-gameplay failures. In the latest Luna spectrogram Bassline Business pilot,
-`playability=1` contributes 0.30 and the endpoint-only coverage check contributes
-approximately 0.1792 of the final 0.6967. Together they supply almost 0.48 before
-musicality is considered. Absence of obvious duplicate cells and a note near the
+gameplay failures. A perfect `playability` value contributes 0.30 even when
+other axes are poor. Absence of obvious duplicate cells and a note near the
 end cannot establish that a map is enjoyable.
 
 The legacy reset detector compares adjacent notes across both hands and ignores
-cut direction. The Python Bassline Business map has 488 downward notes, 244 per
-hand in fixed cells, yet receives playability 1.0 and zero resets. Other defects:
+cut direction. Alternating hands with repeated downward cuts in fixed cells
+can therefore evade the reset check. Other defects:
 four-beat density windows depend on the model's BPM, the last note substitutes
 for coverage, chance onset matches are rewarded, and mod presence substitutes
 for mod quality. These old metrics remain reproducibility data only.
@@ -45,7 +43,7 @@ Existing results, analytics reports and source maps are not rewritten.
 
 ```powershell
 beatbench review-map "path\to\map.zip" --target-nps 2.5
-beatbench review-map "datasets\your-precious-moon"
+beatbench review-map "path\to\map-directory"
 beatbench review-map "path\to\map.zip" --json-only
 ```
 
@@ -56,8 +54,7 @@ format. Other characteristics and V4 require future support and are not rated.
 No model calls or API spending are needed.
 
 `--json-only` skips audio analysis explicitly and records that scope. It cannot
-establish musical timing. The Luna old/prompt-only/final comparison uses this
-mode, with duration from the experiment JSON for whole-track NPS. Lighting
+establish musical timing. Supply duration for whole-track NPS. Lighting
 diagnostics also expose event value counts and declared native/per-difficulty
 scene palettes. A valid RGB pair is authoring evidence, not a theme-fit score;
 color selection by light events must also be inspected.
@@ -113,7 +110,7 @@ high overall quality must require acceptable results on every core axis.
 ## Calibration before publishing a new overall number
 
 1. Freeze a versioned collection with multiple songs, musical styles and density
-   levels. Include human maps, these four Luna pilots and genuine BeatSage and
+   levels. Include human maps, model submissions and genuine BeatSage and
    InfernoSaber outputs. Record generator/version/settings and hashes. Baselines
    must be generated from the same audio cut; do not compare a human longer mix
    or another difficulty as if conditions matched. Do not use ratings or maps as
@@ -125,9 +122,7 @@ high overall quality must require acceptable results on every core axis.
 3. Anchor the human scale with played examples: 0 = broken/unusable, around
    0.3–0.4 = poor with frequent movement/musical failures, around 0.7 = consistently
    good and worth playing, 1 = an excellent reference. These are proposed anchors,
-   not scores assigned to today's artifacts. The user's rejection of all four
-   pilots is qualitative playtest evidence; the stated ceiling is not four
-   fabricated numeric ratings.
+   pending validation. Keep qualitative feedback separate from numeric ratings.
 4. Validate candidate automated metrics against these labels and pairwise
    preferences. Use held-out songs and players, uncertainty intervals and axis
    disagreement checks. Include failure cases: one note at the end, alternating

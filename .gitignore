@@ -33,6 +33,8 @@ beatsaver_folders/
 analysis/
 tools/*
 !tools/v3_to_v2.py
+!tools/calibrate_v8.py
+!tools/scene_kit.py
 analytics/data/
 analytics/report_assets/
 analytics/ANALYTICS_REPORT*

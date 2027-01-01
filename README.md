@@ -1,76 +1,94 @@
 # BeatBench
 
-BeatBench — офлайн-ориентированный eval-harness для проверки мультимодальных моделей на задаче создания карт Beat Saber. Модель получает аудио, обложку и метаданные, а затем должна вернуть валидный пакет карты V3.
+**Can a model turn a song into a playable Beat Saber map?** BeatBench
+asks for a complete map, checks the submitted files and measures how
+the notes, movement and lighting follow the recording. You can also score
+your own map offline, without a model account or a headset.
 
-Публичная версия содержит движок бенчмарка, схемы, пайплайн, автоматические диагностические метрики и рубрику человеческой оценки. Личные результаты прогонов, спектрограммы, CoT, треки, обложки и локальные инструменты загрузки на Quest намеренно не входят в репозиторий.
+[Русский](README.ru.md) · [Trial protocol](docs/trials.md) · [Scoring](docs/scoring-v8.md) · [Contributing](CONTRIBUTING.md)
 
-## Быстрый старт
+## Try it offline
 
-Требования: Python 3.12+, [uv](https://docs.astral.sh/uv/) и `ffmpeg` в `PATH`.
-
-```sh
-uv sync
-uv run beatbench evaluate track.mp3 \
-  --endpoint https://api.example.com/v1 \
-  --key "$BEATBENCH_KEY" \
-  --model MODEL_NAME \
-  --title "Track Title" \
-  --author "Artist" \
-  --bpm 174 \
-  --nps 2.5 \
-  -d ExpertPlus
-```
-
-Флаги `-d` / `--difficulty` можно указывать несколько раз. Для повторяемых запусков используйте sidecar `song.yaml` рядом с аудио; пример есть в `beatbench.example.toml` и документации.
-
-## Что проверяет пайплайн
-
-1. Модель создаёт `Info.dat` с окружением, цветами и освещением.
-2. Для каждой сложности создаётся V3-файл с нотами, стенами, событиями, арками (`sliders`) и мультиблоками (`burstSliders`).
-3. JSON Schema и структурные проверки отбраковывают невалидные карты.
-4. Офлайн-проверка рассчитывает диагностические прокси для движения, музыкальности, развития паттернов, читаемости и презентации.
-5. Карта упаковывается в ZIP только после прохождения гейта.
-
-Автоматические значения 0–100 являются инженерными прокси и не заменяют игру человеком. Для абсолютной оценки используйте:
+Clone this repository and install Python 3.12+, [uv](https://docs.astral.sh/uv/)
+and `ffmpeg`. From the checkout:
 
 ```sh
-uv run beatbench judge-human results/<model>/<track>/<run>
-uv run beatbench review-map results/<model>/<track>/<run>
+uv sync --frozen
+uv run python tools/calibrate_v8.py
+uv run beatbench score-v8 path/to/map.zip
 ```
 
-Рубрика человеческой оценки использует пять осей: музыкальность, реакция на фразы, плотность и паузы, удобство игры, освещение и сцена.
+The first command after installation runs a controlled experiment with
+synthetic audio features. For example, it adds hundreds of empty animation
+events to a dark map while keeping every note in place:
 
-## Входные режимы и бэкенды
+| Synthetic control | v7.1 full | v8 full |
+|---|---:|---:|
+| Responsive reference | 65.72 | 87.27 |
+| Same map, lighting removed | 16.42 | 61.09 |
+| Dark map + empty animation events | 76.23 | 61.09 |
+| Reference with notes shifted 100 ms | 34.84 | 0.00 |
 
-Помимо прямого аудио (`--input-mode audio`), пайплайн поддерживает спектрограмму, гибрид и программный режим, в котором модель пишет и запускает собственный код анализа (`--input-mode python`). Бэкенды: OpenAI-совместимый API (`--backend api`), подписочный Codex CLI и локальный llama.cpp на loopback (`--backend local`); см. `docs/input-modes.md`.
+Compare rows **within** a column. The formulas differ. In v8 the extra
+events earn no credit. The shifted map scores zero because its timing
+axis is zero and gameplay uses a geometric mean. These controls test
+specific failure modes; they say nothing about player preference.
 
-## Ручной прогон без API (replay)
+## Three ways to attempt the same task
 
-Если ответ берётся вручную из веб-интерфейса модели, folder-flow `replay` выдаёт stage-промпты, аудио и обложку, а затем оценивает вписанный ответ так же, как живой API-вызов:
+| Track | Participant | What the harness accepts |
+|---|---|---|
+| One-shot API | Audio and image capable chat endpoint | One JSON reply in one request |
+| Native CLI | Codex, Claude Code or Antigravity | One `answer.json` from an isolated workspace |
+| OpenCode Variation | OpenCode with the chosen provider/model | The same workspace, task and limits |
+
+Every answer contains **Info.dat metadata and one V3 difficulty**.
+Agents can analyze the audio and iterate inside their sandbox. Both
+agent tracks offer No, Lite, Medium and High Vivify scene briefs.
+Use `--public-web` for broader downloads within the sandbox. Both web
+policies block direct requests to BeatSaver domains. Results are grouped
+by track, brief, assets, network policy and scoring version.
+
+Place `song.ogg` and `cover.png` side by side. Preview a task without
+starting Docker, calling a model or spending credits:
 
 ```sh
-uv run beatbench replay track.ogg --model gemini-web -d ExpertPlus
-uv run beatbench replay results/manual/gemini-web/<track>/<run-id>
+uv run beatbench trial song.ogg --track native-cli --client codex --model MODEL --vivify high --dry-run
+uv run beatbench trial song.ogg --track opencode-variation --model PROVIDER/MODEL --vivify high --dry-run
+uv run beatbench trial song.ogg --track one-shot-api --model MODEL --dry-run
 ```
 
-## Альбомные цепочки
+Inspect `input/prompt.txt` and `trial.json` in the printed run directory.
+Read the [sandbox setup](docs/sandbox.md) and [protocol](docs/trials.md)
+before running a live client. The
+[historical leaderboard](https://beatbench.asevot.com/) uses older
+scoring and mixed conditions. It is separate from this experiment.
 
-Карты можно генерировать целыми альбомами: общий контекст (`album.json`) вплетается в каждый трек, а после каждого готового трека автоматически строится его отпечаток (палитра, окружение, мотивы) для следующих. Команды: `album-init`, `album-show`, `album-digest`, `album-render`, `album-ingest`, `album-reflect`; флаг `--album <path>` работает и в `evaluate`, и в `replay`.
+Generate a standalone leaderboard from a reviewed set of trial directories:
 
-## Документация
+```sh
+uv run beatbench trial-report results/trials --out summary.json --html index.html
+```
 
-- `docs/input-modes.md` — режимы входных представлений;
-- `docs/prompt-contract.md` — контракт системного промпта;
-- `docs/reasoning-capture.md` — сохранение доступных provider reasoning summaries;
-- `docs/scoring-contract.md` и `docs/scoring-v6.md` — ограничения и текущая система оценки.
+## Interpreting results
 
-## Ограничения
+`score-v8` accepts a Standard map ZIP, directory or `Info.dat`.
+Inspect `difficulty_assessments` for axis evidence and limitations.
+`null` means insufficient evidence. A valid submission may still be
+uncomfortable to play. Lighting events cannot establish whether a
+Vivify scene rendered correctly. Verify in-game before publishing claims.
 
-- Аудио длиннее 240 секунд обрезается в представлении для модели.
-- В репозитории нет пользовательских треков, результатов вызовов API и секретов.
-- Поддержка модов Beat Saber зависит от установленной версии игры и самих модов.
-- Наличие событий освещения в JSON не доказывает качество их визуального исполнения; это проверяется в игре.
+For earlier studies, `evaluate` and `replay` retain their multi-stage
+[input modes](docs/input-modes.md) and [v6 scoring](docs/scoring-v6.md).
+`judge-human` records a separate player review. Run `uv run beatbench --help`
+for available commands.
 
-## Лицензия
+## Development
 
-Код распространяется по [GNU Affero General Public License v3.0](LICENSE). Она допускает использование и форки при сохранении лицензии и раскрытии исходников производных сетевых сервисов. Название BeatBench и сторонние товарные знаки не передаются отдельно.
+```sh
+uv run --frozen pytest -q
+```
+
+Use only audio, artwork and scene assets you have rights to use.
+Keep credentials and private run artifacts out of issues and commits.
+See [Security](SECURITY.md), [AGPL-3.0](LICENSE) and [Notice](NOTICE).

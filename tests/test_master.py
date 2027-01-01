@@ -60,7 +60,7 @@ def test_prepare_master_folder(tmp_path):
     # 9.0s audio -> strict 4s spectrograms: overview + 3 segments (0..4, 4..8, 8..9)
     sf.write(audio, np.zeros(44100 * 9, dtype="float32"), 44100, format="WAV")
     meta = TrackMeta(title="T", author="A", nps=3.5, difficulties=["ExpertPlus"])
-    folder = prepare_master_folder(audio, meta, "gemini-4-neon", tmp_path / "root")
+    folder = prepare_master_folder(audio, meta, "test-model", tmp_path / "root")
     files = {f.name for f in folder.iterdir()}
     assert {"MODULE_SYSTEM.txt", "module_1.txt", "module_4.txt", "module_7.txt", "OUTPUT.md", "run.json", "spectrograms"} <= files
     spec_files = {f.name for f in (folder / "spectrograms").iterdir()}

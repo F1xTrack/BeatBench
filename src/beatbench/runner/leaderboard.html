@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BeatBench · Map authoring leaderboard</title>
+<style>
+body{background:#10141d;color:#eef3ff;margin:0 auto;max-width:1120px;padding:4vw;font:16px/1.55 system-ui,sans-serif}
+header,nav,footer{display:flex;align-items:center;justify-content:space-between;gap:1em;flex-wrap:wrap}
+header,footer,section{border-bottom:1px solid #354258;padding:1.4rem 0}
+strong{letter-spacing:.1em}strong:before{content:"";display:inline-block;width:.8em;height:.8em;background:#69ddff;box-shadow:-.31em .31em #ff667f;transform:rotate(-18deg);margin-right:.9em}
+h1{font-size:clamp(2rem,5vw,4rem);line-height:1.05;letter-spacing:-.05em;margin:1em 0 .4em}
+h2{margin:.35em 0}h3{font-size:1rem;font-weight:500;overflow-wrap:anywhere}
+a,b,summary{color:#74def9}a{text-underline-offset:.25em}p,small,footer,pre{color:#bac7df}
+p{max-width:78ch}nav{justify-content:start;gap:1.5em;margin:2em 0}
+article{background:#181f2e;border-radius:12px;padding:1em;margin:1em 0}
+div,pre{overflow:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:.8em .65em;min-width:6em;overflow-wrap:anywhere}
+th:first-child{min-width:12em}thead{background:#232e44;font-size:.88em}
+td,tbody th{border-bottom:1px solid #354258}small{display:block;font-weight:400}
+summary{cursor:pointer;margin-top:1em;font-size:.88em}footer{font-size:.9em;border:0}
+</style>
+<header><strong>BEATBENCH</strong><a href="https://github.com/F1xTrack/BeatBench">Source on GitHub</a></header>
+<main>
+<h1>Map authoring leaderboard</h1>
+<p>Can a model turn a song into a playable Beat Saber map? Each table compares one task.
+The median includes rated attempts only. Check the failure counts alongside it.</p>
+<p>Scores are experimental, on a scale of 0–100. Scene labels describe the brief.
+<code>needs_playtest</code> means the scene still needs in-game review.</p>
+<nav aria-label="Tracks"><a href="#one-shot-api">One-shot API</a><a href="#native-cli">Native CLI</a>
+<a href="#opencode-variation">OpenCode Variation</a></nav>
+<!--TABLES-->
+</main>
+<footer>BeatBench · Three tracks v1
+<a href="https://github.com/F1xTrack/BeatBench/blob/main/docs/trials.md">Trial protocol</a>
+<a href="https://github.com/F1xTrack/BeatBench/blob/main/docs/scoring-v8.md">Scoring method</a></footer>
+</html>
