@@ -1,0 +1,44 @@
+# BeatBench egress proxy allowlist (one domain suffix per line, '#' comments).
+# A line allows the exact domain and every subdomain.  BeatSaver is always
+# denied in proxy.py and cannot be re-enabled from this file.
+#
+# Package registries / OS mirrors (runtime package downloads).
+registry.npmjs.org
+npmjs.org
+registry.yarnpkg.com
+yarnpkg.com
+pypi.org
+files.pythonhosted.org
+pythonhosted.org
+deb.debian.org
+security.debian.org
+archive.ubuntu.com
+security.ubuntu.com
+ports.ubuntu.com
+github.com
+raw.githubusercontent.com
+codeload.github.com
+objects.githubusercontent.com
+crates.io
+static.crates.io
+proxy.golang.org
+sum.golang.org
+nodejs.org
+
+# Model provider APIs / authentication endpoints used by the four CLIs.
+api.openai.com
+openai.com
+chatgpt.com
+auth.openai.com
+api.anthropic.com
+anthropic.com
+claude.ai
+claude.com
+opencode.ai
+models.dev
+openrouter.ai
+googleapis.com
+google.com
+antigravity.google
+gstatic.com
+googleusercontent.com

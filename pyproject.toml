@@ -1,18 +1,28 @@
 [project]
 name = "beatbench"
-version = "0.1.0"
+version = "0.2.0"
+description = "Offline scoring and controlled trials for multimodal Beat Saber map authoring"
+readme = "README.md"
+license = "AGPL-3.0-only"
+keywords = ["beat-saber", "audio", "multimodal", "evaluation"]
 requires-python = ">=3.12"
 dependencies = [
     "typer>=0.12",
     "openai>=1.40",
     "librosa>=0.10",
     "numpy",
+    "scipy",
     "jsonschema>=4.20",
     "pyyaml",
     "rich",
     "matplotlib>=3.8",
     "soundfile>=0.14.0",
 ]
+
+[project.urls]
+Repository = "https://github.com/F1xTrack/BeatBench"
+Issues = "https://github.com/F1xTrack/BeatBench/issues"
+Leaderboard = "https://beatbench.asevot.com/"
 
 [project.scripts]
 beatbench = "beatbench.cli:app"

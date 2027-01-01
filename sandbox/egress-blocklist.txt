@@ -1,0 +1,3 @@
+# Always-denied domains (suffix match includes all subdomains).
+# proxy.py also hardcodes beatsaver.com as a defense in depth.
+beatsaver.com

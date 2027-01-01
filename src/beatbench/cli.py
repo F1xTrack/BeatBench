@@ -18,6 +18,61 @@ console = Console()
 
 
 @app.command()
+def trial(
+    audio: Path,
+    track: str = typer.Option(..., help="one-shot-api, native-cli, opencode-variation"),
+    model: str = typer.Option(...),
+    client: str = typer.Option(None, help="Native CLI: codex, claude or agy"),
+    cover: Path = typer.Option(None, help="Defaults to cover.png next to the OGG"),
+    prompt_style: str = typer.Option("minimal", help="minimal or legacy"),
+    vivify: str = typer.Option("none", help="Agent scene brief: none, lite, medium or high"),
+    scene_pack: Path = typer.Option(None, help="Trusted Vivify bundle manifest for the scene"),
+    public_web: bool = typer.Option(False, "--public-web", help="Allow public web downloads except BeatSaver (agents only)"),
+    timeout: int = typer.Option(900),
+    endpoint: str = typer.Option("https://openrouter.ai/api/v1"),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+):
+    """Create one independent attempt with Info.dat and one V3 difficulty."""
+    from .runner.trials import run_trial
+    try:
+        path, record = run_trial(audio, track, model, client, cover, prompt_style,
+                                 timeout, endpoint, os.getenv("BEATBENCH_KEY"), dry_run,
+                                 vivify=vivify, scene_pack=scene_pack, public_web=public_web)
+    except (ValueError, OSError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(f"{record['status']}: {path / 'trial.json'}")
+    if record["status"] not in ("ok", "preview"):
+        raise typer.Exit(1)
+
+
+@app.command()
+def trial_report(root: Path = typer.Argument(Path("results/trials"), exists=True, file_okay=False),
+                 out: Path = typer.Option(..., "--out"),
+                 html: Path | None = typer.Option(None, "--html", help="Write a standalone leaderboard")):
+    """Export a summary grouped by condition, including unsuccessful attempts."""
+    from .runner.trial_report import render_board, summarize
+    report = summarize(root)
+    if html and (html.exists() or html.resolve() == out.resolve()):
+        raise typer.BadParameter("Choose a new, distinct HTML file")
+    with out.open("x", encoding="utf-8") as file:
+        json.dump(report, file, indent=2, allow_nan=False)
+    if html:
+        with html.open("x", encoding="utf-8") as file:
+            file.write(render_board(report))
+
+
+@app.command(name="score-v8")
+def score_v8(source: Path = typer.Argument(..., exists=True)):
+    """Score an existing ZIP, map directory or Info.dat offline. Prints JSON."""
+    from .scoring.review_io import _map_source, _load
+    from .scoring.scoring_v8 import assess_package_v8
+    with _map_source(source.resolve()) as (info_path, _, _root):
+        pkg, _, _ = _load(info_path)
+        report = assess_package_v8(pkg)
+    typer.echo(json.dumps(report, indent=2, allow_nan=False))
+
+
+@app.command()
 def evaluate(
     audio: str,
     endpoint: str = typer.Option("https://openrouter.ai/api/v1"),
@@ -530,7 +585,7 @@ def _tokens_len(text: str) -> int:
 @app.command(name="prepare-master")
 def prepare_master(
     audio: str,
-    model: str = typer.Option("gemini-4-neon", help="Model label for the run folder (e.g. gemini-4-neon)"),
+    model: str = typer.Option("manual", help="Model label for the run folder"),
     title: str = typer.Option(None),
     author: str = typer.Option(None),
     bpm: float = typer.Option(None),

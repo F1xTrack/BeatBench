@@ -1,0 +1,4 @@
+sandbox/* text eol=lf
+# Keep the historical baseline's byte hash on every platform.
+src/beatbench/scoring/scoring_v7_1.py -text whitespace=cr-at-eol
+src/beatbench/scoring/scoring_v8.py text eol=lf

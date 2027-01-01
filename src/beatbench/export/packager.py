@@ -55,7 +55,15 @@ def _valid_saber_colors(value) -> bool:
             and isinstance(value.get("right"), list))
 
 
-def build_zip(pkg: GeneratedPackage, out_dir: Path, stem: str) -> Path:
+def _game_info(info: dict) -> dict:
+    """Serialize the trial's internal Info convention as Beat Saber Info 2.2."""
+    defaults = {"songSubName": "", "levelAuthorName": "", "shuffle": 0, "shufflePeriod": 0.5,
+                "previewStartTime": 0, "previewDuration": 10, "songTimeOffset": 0}
+    return {"_" + key.removeprefix("_"): value for key, value in (defaults | info).items()}
+
+
+def build_zip(pkg: GeneratedPackage, out_dir: Path, stem: str, *, scene_bundle: Path | None = None,
+              game_info: bool = False) -> Path:
     folder = sanitize_folder(
         f"{pkg.info.get('songAuthorName') or 'Unknown Artist'}"
         f" - {pkg.info['songName']}")
@@ -65,7 +73,9 @@ def build_zip(pkg: GeneratedPackage, out_dir: Path, stem: str) -> Path:
     scene_colors = info.pop("sceneColors", None)
     zip_path = out_dir / f"{stem}.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(f"{folder}/Info.dat", json.dumps(info))
+        z.writestr(f"{folder}/Info.dat", json.dumps(_game_info(info) if game_info else info))
+        if scene_bundle is not None:
+            z.write(scene_bundle, f"{folder}/bundleWindows2021.vivify")
         if _valid_saber_colors(saber_colors):
             z.writestr(
                 f"{folder}/saber_colors.json",
